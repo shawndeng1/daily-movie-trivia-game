@@ -1,0 +1,288 @@
+"use client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Image from "next/image";
+import {
+  Archive,
+  BarChart3,
+  Clapperboard,
+  Film,
+  Flame,
+  Info,
+  Ticket,
+  Trophy,
+  X,
+} from "lucide-react";
+import type { State } from "@/lib/contracts";
+import { Home, Rules } from "./home";
+import { Round, type Act } from "./round";
+import { Results } from "./results";
+import { Records, type PageView } from "./records";
+import { Button } from "./ui/button";
+
+const nav = [
+  { label: "Daily challenge", Icon: Ticket },
+  { label: "Statistics", Icon: BarChart3 },
+  { label: "Leaderboard", Icon: Trophy },
+  { label: "Archive", Icon: Archive },
+] as const;
+type Header = Pick<State, "day" | "next" | "number" | "now">;
+export function Lobby({ initial }: { initial: Header }) {
+  const [state, setState] = useState<State | null>(null),
+    [now, setNow] = useState(initial.now),
+    [view, setView] = useState<PageView>("Daily challenge");
+  const [active, setActive] = useState(false),
+    [pending, setPending] = useState(false),
+    [error, setError] = useState(""),
+    [period, setPeriod] = useState("daily");
+  const [modal, setModal] = useState<"credits" | "rules" | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null),
+    lock = useRef(false),
+    offset = useRef(0),
+    attempted = useRef(""),
+    sequence = useRef(0);
+  const info = state ?? initial;
+  const request = useCallback(async (body?: object, p = "daily") => {
+    const ticket = ++sequence.current;
+    const res = await fetch("/api/game?period=" + p, {
+      method: body ? "POST" : "GET",
+      cache: "no-store",
+      ...(body
+        ? {
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          }
+        : {}),
+    });
+    if (!res.headers.get("content-type")?.includes("application/json"))
+      throw new Error("The game is temporarily unavailable. Please try again.");
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Couldn’t reach the game.");
+    if (ticket === sequence.current) {
+      offset.current = data.now - Date.now();
+      setNow(data.now);
+      setState(data);
+      setError("");
+    }
+    return data as State;
+  }, []);
+  const refresh = useCallback(
+    () => request(undefined, period).catch((e) => setError(e.message)),
+    [request, period],
+  );
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now() + offset.current), 250);
+    return () => clearInterval(t);
+  }, []);
+  useEffect(() => {
+    if (
+      now >= info.next &&
+      !lock.current &&
+      attempted.current !== "reset" + info.day
+    ) {
+      attempted.current = "reset" + info.day;
+      void refresh();
+    }
+  }, [now, info, refresh]);
+  useEffect(() => {
+    if (modal) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [modal]);
+  const command = useCallback(
+    async (body: object) => {
+      if (lock.current) return;
+      lock.current = true;
+      setPending(true);
+      setError("");
+      try {
+        await request(body, period);
+      } catch (e) {
+        try {
+          await request(undefined, period);
+        } catch {}
+        setError((e as Error).message);
+      } finally {
+        lock.current = false;
+        setPending(false);
+      }
+    },
+    [request, period],
+  );
+  const game = state?.game;
+  const act: Act = useCallback(
+    async (action, answer) => {
+      if (game)
+        await command({ action, answer, day: game.day, round: game.round });
+    },
+    [game, command],
+  );
+  useEffect(() => {
+    if (game?.phase !== "play" || now < game.deadline || lock.current) return;
+    const key = game.day + "/" + game.round;
+    if (attempted.current === key) return;
+    attempted.current = key;
+    void act("timeout");
+  }, [now, game, act]);
+  async function start() {
+    if (!state || lock.current) return;
+    if (!state.game) await command({ action: "start", day: state.day });
+    setActive(true);
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+  function change(v: PageView) {
+    setView(v);
+    setActive(false);
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+  return (
+    <div className="site">
+      <header className="topbar">
+        <div className="header-inner">
+          <button
+            className="brand"
+            aria-label="Cast Call home"
+            onClick={() => change("Daily challenge")}
+          >
+            <span className="brand-icon">
+              <Clapperboard size={23} strokeWidth={2.25} />
+            </span>
+            Cast Call<span className="brand-dot">.</span>
+          </button>
+          <nav aria-label="Main navigation">
+            {nav.map(({ label, Icon }) => (
+              <button
+                key={label}
+                aria-current={view === label ? "page" : undefined}
+                onClick={() => change(label)}
+              >
+                <Icon size={15} />
+                {label}
+              </button>
+            ))}
+          </nav>
+          <span className="streak">
+            <Flame size={15} />
+            {state?.streak ?? 0} day streak
+          </span>
+        </div>
+      </header>
+      <main>
+        {error && (
+          <div className="error" role="alert">
+            <span>{error}</span>
+            <button
+              onClick={() => {
+                attempted.current = "";
+                void refresh();
+              }}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        {view === "Daily challenge" ? (
+          active && game ? (
+            game.phase === "results" ? (
+              <Results state={state!} now={now} />
+            ) : (
+              <Round
+                key={game.day + game.round}
+                game={game}
+                now={now}
+                busy={pending}
+                act={act}
+              />
+            )
+          ) : (
+            <Home
+              info={info}
+              now={now}
+              game={game ?? null}
+              busy={!state || pending}
+              onPlay={start}
+            />
+          )
+        ) : state ? (
+          <Records
+            view={view}
+            state={state}
+            period={period}
+            setPeriod={setPeriod}
+            onPlay={() => change("Daily challenge")}
+          />
+        ) : (
+          <p role="status">Loading your records…</p>
+        )}
+      </main>
+      <footer>
+        <div>
+          <span className="footer-brand">
+            <Clapperboard size={16} /> Cast Call
+          </span>
+          <i />
+          Daily movie trivia
+        </div>
+        <div>
+          <button onClick={() => setModal("rules")}>Game rules</button>
+          <button onClick={() => setModal("credits")}>
+            Credits <Info size={13} />
+          </button>
+        </div>
+      </footer>
+      <dialog
+        ref={dialog}
+        onCancel={() => setModal(null)}
+        onClose={() => setModal(null)}
+      >
+        <button
+          aria-label="Close dialog"
+          className="dialog-close"
+          onClick={() => setModal(null)}
+        >
+          <X size={20} />
+        </button>
+        {modal === "rules" ? (
+          <>
+            <Rules />
+            <p>
+              One official game per browser each UTC day. Skipped, incorrect and
+              late answers score zero. You can pause between rounds.
+            </p>
+            <Button onClick={() => setModal(null)}>Got it</Button>
+          </>
+        ) : (
+          <>
+            <div className="kicker">
+              <Film size={18} /> CAST CALL
+            </div>
+            <h2>Credits</h2>
+            <p>
+              Original cinema artwork created for Cast Call. Film credits are
+              stored on the game server.
+            </p>
+            <a
+              href="https://www.themoviedb.org/"
+              target="_blank"
+              rel="noreferrer"
+            >
+              <Image
+                width={100}
+                height={13}
+                unoptimized
+                className="tmdb-logo"
+                src="/art/tmdb.svg"
+                alt="The Movie Database"
+              />
+            </a>
+            <p>
+              This product uses the TMDB API but is not endorsed or certified by
+              TMDB.
+            </p>
+          </>
+        )}
+      </dialog>
+    </div>
+  );
+}

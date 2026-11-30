@@ -1,0 +1,59 @@
+# Cast Call
+
+A daily movie trivia game. Each player gets the same seven films, from blockbusters to deeper cuts. Name one credited cast member in 25 seconds. Rarer picks earn more points, up to 7,000 per edition.
+
+## Play locally
+
+Use Node 24 LTS and npm. From the project root, run the following commands.
+
+```sh
+nvm use
+npm ci
+npm run db:migrate
+npm run db:seed
+npm run dev
+```
+
+Open [localhost:3000](http://localhost:3000). The development server creates a signed anonymous identity and prepares the current UTC edition and the next two. Returning to the lobby, reloading or closing the tab preserves the game and its active deadline.
+
+The default development database lives under `.data/postgres`. Local artwork, fonts, posters and the development movie provider work offline after installation. PGlite supports one owning process per data directory. Stop the development server before running maintenance commands against its directory. Use network PostgreSQL for multiple application instances. Use a fresh browser profile to exercise a separate anonymous player.
+
+## Environment and deployment
+
+Copy `.env.example` to `.env`. Local development can use the blank defaults. The CLI and Next.js both load `.env`. Keep environment-specific credentials out of version control.
+
+| Variable | Purpose |
+| --- | --- |
+| DATABASE_URL | PostgreSQL connection string for hosting and multi-process development |
+| SESSION_SECRET | Shared random signing secret of at least 32 characters, required for production and network PostgreSQL. Generate with `openssl rand -hex 32` |
+| TMDB_READ_TOKEN | Server-side TMDB API read token used by the catalog synchronization command |
+| CRON_SECRET | Authorizes the scheduled daily preparation route |
+| POSTGRES_PASSWORD | URL-safe PostgreSQL password for the local Compose stack |
+| LOCAL_DB_DIR | Optional single-process PGlite directory, defaults to `.data/postgres` |
+
+**Docker.** Set SESSION_SECRET and POSTGRES_PASSWORD in `.env`, then run `docker compose up --build`. The app waits for PostgreSQL, applies migrations and imports missing seed films. Compose persists the database in the castdata volume.
+
+**Vercel.** Import this repository as a Next.js project with Node 24. Configure a pooled, TLS-enabled PostgreSQL URL, SESSION_SECRET and CRON_SECRET. Apply migrations and seed the database from a trusted environment before release. The application also checks migration and seed state on cold start. The included cron prepares editions ahead of the daily 00:00 UTC turnover. Manual preparation uses `npm run daily:prepare`. A new installation also fills any missing current edition on demand.
+
+**Movie synchronization.** Run `npm run catalog:sync` with DATABASE_URL and TMDB_READ_TOKEN before preparing the first live editions. The importer fetches movie details, cast and available person aliases, validates responses, retries rate-limited requests and upserts credits transactionally. A failed import can be rerun. The weekly GitHub Actions workflow runs when both repository secrets are configured. For offline seed corrections, edit `src/data/catalog.json` and run `npm run catalog:sync` without a TMDB token while the embedded server is stopped. Frozen editions retain their original answer keys.
+
+## Verification
+
+```sh
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npx playwright install chromium
+npm run test:e2e
+```
+
+On a machine with Google Chrome installed, use `PLAYWRIGHT_CHANNEL=chrome npm run test:e2e`. The browser suite starts an isolated server on port 3100 with an in-memory database. Unit tests cover rarity priors, smoothing, name normalization and ambiguous matches. Integration tests cover freezing, deadlines, concurrent duplicate moves, ordering, one official result and seven-round completion. CI also runs the database suite against PostgreSQL.
+
+## Milestone 1
+
+Implemented the timed daily game, cast validation, frozen scoring, resumable anonymous sessions, seven-round breakdowns and spoiler-free sharing. The lobby includes real statistics, ranked scores and a historical edition index. No seeded people or scores appear in the leaderboard.
+
+See the [architecture and milestone plan](docs/architecture.md) and [development catalog notes](docs/catalog.md). Optional accounts, expanded long-term statistics and account privacy management are planned for Milestone 2. Editorial roles, challenge editing, dispute tools, suspicious-play monitoring and production load testing are planned for Milestone 3.
+
+TMDB requires attribution for its non-commercial API and a separate agreement for commercial use. The in-game credits include its approved logo and attribution. Consult the [TMDB API FAQ](https://developer.themoviedb.org/docs/faq) before a public commercial release.

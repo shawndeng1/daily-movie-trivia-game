@@ -1,0 +1,121 @@
+import { useState } from "react";
+import { Award, ChevronDown, Share2, Trophy } from "lucide-react";
+import { rarity, shareText, type State } from "@/lib/contracts";
+import { Button } from "./ui/button";
+import { countdown } from "./home";
+export function Results({ state, now }: { state: State; now: number }) {
+  const game = state.game!,
+    rounds = game.rounds ?? [],
+    [message, setMessage] = useState(""),
+    [manual, setManual] = useState("");
+  const rarest = rounds
+    .filter((r) => r.points > 0)
+    .sort((a, b) => b.points - a.points)[0];
+  async function share() {
+    const text = shareText(
+      state.number,
+      rounds,
+      game.percentile,
+      window.location.origin,
+    );
+    try {
+      if (navigator.share) {
+        await navigator.share({ text });
+        setMessage("Shared");
+      } else {
+        await navigator.clipboard.writeText(text);
+        setMessage("Copied to clipboard");
+      }
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") {
+        setManual(text);
+        setMessage("Select and copy your results below.");
+      }
+    }
+  }
+  return (
+    <section className="content-page">
+      <p className="kicker">
+        <Award size={17} /> DAILY CHALLENGE № {state.number}
+      </p>
+      <h1>That’s a wrap.</h1>
+      <div className="result-banner">
+        <div>
+          <span className="kicker">FINAL SCORE</span>
+          <h2>
+            {game.total.toLocaleString()} <small>/ 7,000</small>
+          </h2>
+          <p>
+            {rounds.filter((r) => r.outcome === "correct").length} of 7 correct
+            · Leaderboard #{game.rank}
+            {game.percentile ? ` · Top ${game.percentile}%` : ""}
+          </p>
+        </div>
+        <Button onClick={share}>
+          <Share2 size={17} />
+          Share results
+        </Button>
+      </div>
+      <p role="status">{message}</p>
+      {manual && (
+        <textarea aria-label="Spoiler-free results" readOnly value={manual} />
+      )}
+      <div className="mini-stats">
+        <div>
+          <small>Daily streak</small>
+          <b>{state.streak} days</b>
+        </div>
+        <div>
+          <small>Personal best</small>
+          <b>
+            {Math.max(0, ...state.history.map((h) => h.total)).toLocaleString()}
+          </b>
+        </div>
+        <div>
+          <small>Next challenge</small>
+          <b>{countdown(state.next - now)}</b>
+        </div>
+      </div>
+      {rarest && (
+        <div className="highlight">
+          <Trophy size={21} />
+          <span>
+            Rarest pick <b>{rarest.name}</b> · {rarity(rarest.points)} ·{" "}
+            {rarest.points} points
+          </span>
+        </div>
+      )}
+      <div className="section-title">
+        <h2>Your seven films</h2>
+        <span />
+      </div>
+      <div className="results-list">
+        {rounds.map((r) => (
+          <details key={r.round}>
+            <summary>
+              <small>{String(r.round).padStart(2, "0")}</small>
+              <strong>{r.film.title}</strong>
+              <b>{r.points} pts</b>
+              <ChevronDown size={16} />
+            </summary>
+            <div>
+              <p>
+                Your answer ·{" "}
+                {r.name ??
+                  {
+                    skip: "Skipped",
+                    timeout: "Timed out",
+                    incorrect: "Incorrect",
+                    correct: "Correct",
+                  }[r.outcome]}
+                {r.character ? " as " + r.character : ""}
+              </p>
+              <p>Most guessed · {r.common ?? "No correct guesses yet"}</p>
+              <p>Other rare picks · {r.alternatives.join(", ")}</p>
+            </div>
+          </details>
+        ))}
+      </div>
+    </section>
+  );
+}

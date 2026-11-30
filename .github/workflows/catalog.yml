@@ -1,0 +1,21 @@
+name: Synchronize movie credits
+on:
+  schedule: [{ cron: "30 4 * * 1" }]
+  workflow_dispatch:
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - name: Import current credits and prepare editions
+        if: env.DATABASE_URL != '' && env.TMDB_READ_TOKEN != ''
+        run: |
+          npm run catalog:sync
+          npm run daily:prepare
