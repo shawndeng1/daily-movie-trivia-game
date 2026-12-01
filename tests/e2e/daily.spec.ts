@@ -70,7 +70,7 @@ test("mobile lobby fits and displays working rules and archive", async ({
     ),
   ).toBe(true);
   await page.getByRole("button", { name: "Game rules" }).click();
-  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Game rules" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Archive", exact: true }).click();
   await expect(
@@ -87,4 +87,116 @@ test("rejects a mismatched browser origin", async ({ request }) => {
   });
   expect(denied.status()).toBe(403);
   expect((await (await request.get("/api/game")).json()).game).toBeNull();
+});
+
+test("plays at 320px with poster fallback, keyboard focus and manual sharing", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("**/posters/*", (route) => route.abort());
+  await page.goto("/");
+  await page.getByRole("button", { name: "Play today's challenge" }).click();
+  const input = page.getByRole("textbox", {
+    name: "Name a credited cast member",
+  });
+  await expect(input).toBeFocused();
+  const title = await page.locator("#movie-title").innerText();
+  await expect(input).toHaveAccessibleDescription(
+    new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+  );
+  await expect(page.locator(".poster-fallback")).toBeVisible();
+  // The browser's wall clock can change while the server-owned timer is running.
+  await page.evaluate(() => {
+    const original = Date.now.bind(Date);
+    Date.now = () => original() + 3600000;
+  });
+  await input.fill("Not A Performer");
+  await input.press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "Incorrect answer" }),
+  ).toBeFocused();
+  for (let round = 2; round <= 7; round++) {
+    await page.getByRole("button", { name: "Next movie" }).click();
+    await expect(input).toBeFocused();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await page.getByRole("button", { name: "Skip", exact: true }).click();
+  }
+  await page.getByRole("button", { name: "See my results" }).click();
+  await expect(
+    page.getByRole("heading", { name: "That’s a wrap." }),
+  ).toBeFocused();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "share", {
+      configurable: true,
+      value: undefined,
+    });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: undefined,
+    });
+  });
+  await page.getByRole("button", { name: "Share results" }).click();
+  const shared = page.getByRole("textbox", { name: "Spoiler-free results" });
+  await expect(shared).toBeVisible();
+  expect(await shared.inputValue()).toContain("0/7 correct");
+  expect(await shared.inputValue()).not.toContain(title);
+});
+test("requires a valid cookie and bounded JSON commands, and discloses only the active film", async ({
+  request,
+}) => {
+  const initial = await request.get("/api/game");
+  const { day } = await initial.json();
+  const start = { action: "start", day };
+  const invalid = await request.post("/api/game", {
+    headers: { cookie: "cast_session=invalid" },
+    data: start,
+  });
+  expect(invalid.status()).toBe(401);
+  expect(invalid.headers()["set-cookie"]).toBeUndefined();
+  expect((await request.post("/api/game", { data: "text" })).status()).toBe(
+    415,
+  );
+  expect(
+    (
+      await request.post("/api/game", {
+        data: { action: "answer", answer: "x".repeat(1300) },
+      })
+    ).status(),
+  ).toBe(413);
+  const response = await request.post("/api/game", { data: start });
+  expect(response.headers()["cache-control"]).toContain("no-store");
+  const current = await response.json();
+  expect(Object.keys(current.game).sort()).toEqual(
+    ["day", "round", "phase", "deadline", "total", "film"].sort(),
+  );
+  expect(Object.keys(current.game.film).sort()).toEqual(
+    ["id", "title", "year", "poster", "genres"].sort(),
+  );
+  expect((await request.get("/api/jobs/daily")).status()).toBe(401);
+});
+
+test("an expired round resolves while the player is away and can be advanced", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Play today's challenge" }).click();
+  await expect(page.getByLabel("Name a credited cast member")).toBeVisible();
+  await page.goto("about:blank");
+  // Exercise the real server deadline with no mounted client timer.
+  await new Promise((r) => setTimeout(r, 25500));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Resume challenge" }).click();
+  await expect(page.getByRole("heading", { name: "Time’s up" })).toBeVisible();
+  await page.getByRole("button", { name: "Next movie" }).click();
+  await expect(page.getByLabel("Name a credited cast member")).toBeFocused();
 });

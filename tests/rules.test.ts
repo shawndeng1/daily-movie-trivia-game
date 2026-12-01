@@ -32,7 +32,7 @@ const cast = [
   actor(5, "Jean-Claude Van Damme", 12),
   actor(6, "Lupita Nyong’o", 50),
 ];
-describe("frozen scoring v1", () => {
+describe("frozen scoring v2", () => {
   it("uses billing and popularity for a finite bounded cold start", () => {
     const frozen = freezeScores(cast, {});
     expect(frozen[0].points).toBeLessThan(frozen[5].points);
@@ -103,7 +103,7 @@ it("generates a deterministic seven-tier selection and penalizes yesterday's fil
     id: i + 1,
     title: String(i),
     year: 2001,
-    tier: (i % 7) + 1,
+    success: 1 - (i % 7) / 7,
     last: i < 7 ? "2026-05-09" : null,
     genres: ["Drama"],
     country: "US",
@@ -111,7 +111,9 @@ it("generates a deterministic seven-tier selection and penalizes yesterday's fil
     poster: "",
   }));
   const chosen = selectFilms("2026-05-10", all);
-  expect(chosen.map((f) => f.tier)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  expect(chosen.map((f) => 1 + Math.round((1 - f.success) * 7))).toEqual([
+    1, 2, 3, 4, 5, 6, 7,
+  ]);
   expect(chosen.every((f) => f.id > 7)).toBe(true);
   expect(selectFilms("2026-05-10", [...all].reverse())).toEqual(chosen);
 });
@@ -153,4 +155,17 @@ it("shares only points and aggregate statistics", () => {
   expect(result).toContain("🟪 980");
   expect(result).not.toContain("Hidden");
   expect(result).not.toContain("Top");
+});
+
+it("rejects a partial-name alias but accepts a genuine credited mononym", () => {
+  const cast = [actor(1, "Alex Example", 0, ["Alex"]), actor(2, "Cher", 1)];
+  expect(matchActor("Alex", cast)).toBeUndefined();
+  expect(matchActor("Cher", cast)?.id).toBe(2);
+});
+it("can award a supporting celebrity fewer points than the lead", () => {
+  const [lead, cameo] = freezeScores(
+    [actor(1, "Lead", 0), { ...actor(2, "Celebrity", 1), popularity: 400 }],
+    {},
+  );
+  expect(cameo.points).toBeLessThan(lead.points);
 });

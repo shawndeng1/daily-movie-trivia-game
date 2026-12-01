@@ -137,7 +137,7 @@ export function Records({
                 )
               : 0) + "%",
           ],
-          ["Current streak", state.streak + " days"],
+          ["Current streak", state.streak + (state.streak === 1 ? " day" : " days")],
         ].map(([a, b]) => (
           <div key={a}>
             <small>{a}</small>

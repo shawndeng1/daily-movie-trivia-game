@@ -10,7 +10,7 @@ import {
   Ticket,
   Trophy,
 } from "lucide-react";
-import type { State } from "@/lib/contracts";
+import { rarityTiers, type State } from "@/lib/contracts";
 import { Button } from "./ui/button";
 
 export function countdown(ms: number) {
@@ -47,7 +47,7 @@ const rules = [
 ];
 export function Rules() {
   return (
-    <section className="rules" id="how-to-play">
+    <section className="rules">
       <div className="section-title">
         <h2>How to play</h2>
         <span />
@@ -148,14 +148,12 @@ export function Home({
           <ListVideo size={17} /> Rarity scale
         </span>
         <div>
-          {["Common", "Uncommon", "Rare", "Very rare", "Legendary"].map(
-            (v, i) => (
-              <span className={"rarity r" + i} key={v}>
-                <i />
-                {v}
-              </span>
-            ),
-          )}
+          {rarityTiers.map(({ label: v }, i) => (
+            <span className={"rarity r" + i} key={v}>
+              <i />
+              {v}
+            </span>
+          ))}
         </div>
       </div>
     </>

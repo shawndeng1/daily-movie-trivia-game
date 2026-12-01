@@ -23,6 +23,9 @@ const credit = (id: number, character: string) => ({
   profile_path: null,
 });
 const details = {
+  adult: false,
+  video: false,
+  status: "Released",
   id: 123,
   title: "Fixture",
   original_title: "Fixture",
@@ -55,6 +58,7 @@ it("validates credits, deduplicates people, excludes uncredited roles and caches
   const provider = tmdbProvider("fixture-token"),
     film = await provider.load(source);
   expect(film.cast.map((a) => a.id)).toEqual([1, 2, 3, 4]);
+  expect(film.cast[3].character).toBe("Sister / Second Role");
   expect(film.cast[0].aliases).toEqual(["Other name"]);
   expect(film.poster).toContain("/w500/poster.jpg");
   await provider.load(source);

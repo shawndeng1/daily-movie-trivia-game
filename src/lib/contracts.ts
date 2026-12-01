@@ -54,16 +54,21 @@ export interface State {
   archive: { day: string; number: number; players: number }[];
   leaders: RankEntry[];
 }
+export const rarityTiers = [
+  { min: 100, label: "Common", symbol: "⬜" },
+  { min: 350, label: "Uncommon", symbol: "🟨" },
+  { min: 550, label: "Rare", symbol: "🟩" },
+  { min: 750, label: "Very rare", symbol: "🟦" },
+  { min: 900, label: "Legendary", symbol: "🟪" },
+];
+export function rarityLevel(points: number) {
+  return rarityTiers.reduce(
+    (level, tier, i) => (points >= tier.min ? i : level),
+    0,
+  );
+}
 export function rarity(points: number) {
-  return points >= 900
-    ? "Legendary"
-    : points >= 750
-      ? "Very rare"
-      : points >= 550
-        ? "Rare"
-        : points >= 350
-          ? "Uncommon"
-          : "Common";
+  return rarityTiers[rarityLevel(points)].label;
 }
 export const tierNames = [
   "Blockbuster",
@@ -82,15 +87,7 @@ export function shareText(
 ) {
   const blocks = rounds.map(
     (r) =>
-      (r.points >= 900
-        ? "🟪"
-        : r.points >= 750
-          ? "🟦"
-          : r.points >= 550
-            ? "🟩"
-            : r.points
-              ? "🟨"
-              : "🟥") +
+      (r.points ? rarityTiers[rarityLevel(r.points)].symbol : "🟥") +
       " " +
       r.points,
   );

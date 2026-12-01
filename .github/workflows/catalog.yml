@@ -1,7 +1,8 @@
 name: Synchronize movie credits
 on:
-  schedule: [{ cron: "30 4 * * 1" }]
+  schedule: [{ cron: "30 4 * * *" }]
   workflow_dispatch:
+concurrency: cast-call-catalog
 jobs:
   sync:
     runs-on: ubuntu-latest

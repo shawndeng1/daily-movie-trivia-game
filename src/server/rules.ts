@@ -43,10 +43,14 @@ export function matchActor<T extends CastMember>(
   const input = normalizeName(answer);
   if (!input) return;
   const compact = input.replaceAll(" ", "");
-  const names = cast.map((actor) => ({
-    actor,
-    names: [actor.name, ...actor.aliases].map(normalizeName),
-  }));
+  const names = cast.map((actor) => {
+    const canonical = normalizeName(actor.name),
+      parts = canonical.split(" ");
+    const aliases = actor.aliases
+      .map(normalizeName)
+      .filter((alias) => !parts.includes(alias));
+    return { actor, names: [canonical, ...aliases] };
+  });
   const exact = names.filter((row) =>
     row.names.some((n) => n.replaceAll(" ", "") === compact),
   );
@@ -72,13 +76,18 @@ export function matchActor<T extends CastMember>(
 export function freezeScores(
   cast: CastMember[],
   counts: Record<number, number>,
-  priorStrength = 40,
-  attempts = Object.values(counts).reduce((sum, n) => sum + n, 0),
+  priorStrength = 80,
 ): FrozenActor[] {
+  // Condition on correct picks. Skips and timeouts measure film difficulty,
+  // but do not make every correct actor in a difficult film a rare pick.
+  const attempts = cast.reduce(
+    (sum, actor) => sum + (counts[actor.id] ?? 0),
+    0,
+  );
   const weights = cast.map(
     (a) =>
-      (1 + Math.log1p(Math.max(0, a.popularity)) * 0.22) /
-      Math.pow(1 + a.billing, 1.28),
+      (0.7 + Math.min(6, Math.log1p(Math.max(0, a.popularity))) ** 1.5) /
+      Math.pow(1 + a.billing, 1.25),
   );
   const weightTotal = weights.reduce((a, b) => a + b, 0);
   return cast.map((actor, i) => {

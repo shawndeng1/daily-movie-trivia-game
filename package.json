@@ -17,7 +17,8 @@
     "db:migrate": "node --env-file-if-exists=.env --import tsx scripts/db.ts migrate",
     "db:seed": "node --env-file-if-exists=.env --import tsx scripts/db.ts seed",
     "daily:prepare": "node --env-file-if-exists=.env --import tsx scripts/db.ts prepare",
-    "catalog:sync": "node --env-file-if-exists=.env --import tsx scripts/db.ts sync"
+    "catalog:sync": "node --env-file-if-exists=.env --import tsx scripts/db.ts sync",
+    "simulate": "node --import tsx scripts/simulate.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",

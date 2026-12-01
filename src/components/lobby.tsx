@@ -37,28 +37,38 @@ export function Lobby({ initial }: { initial: Header }) {
   const [modal, setModal] = useState<"credits" | "rules" | null>(null);
   const dialog = useRef<HTMLDialogElement>(null),
     lock = useRef(false),
-    offset = useRef(0),
+    clock = useRef<{ server: number; received: number } | null>(null),
+    bootstrapped = useRef(false),
     attempted = useRef(""),
+    retryTime = useRef(0),
     sequence = useRef(0);
   const info = state ?? initial;
+  const timedRound = state?.game?.phase === "play";
   const request = useCallback(async (body?: object, p = "daily") => {
     const ticket = ++sequence.current;
-    const res = await fetch("/api/game?period=" + p, {
-      method: body ? "POST" : "GET",
-      cache: "no-store",
-      ...(body
-        ? {
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          }
-        : {}),
-    });
+    const send = () =>
+      fetch("/api/game?period=" + p, {
+        method: body ? "POST" : "GET",
+        cache: "no-store",
+        ...(body
+          ? {
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+            }
+          : {}),
+      });
+    // First visits in two tabs must agree on the browser's new cookie.
+    const res =
+      !body && !bootstrapped.current && navigator.locks
+        ? await navigator.locks.request("cast-call-session", send)
+        : await send();
     if (!res.headers.get("content-type")?.includes("application/json"))
       throw new Error("The game is temporarily unavailable. Please try again.");
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Couldn’t reach the game.");
     if (ticket === sequence.current) {
-      offset.current = data.now - Date.now();
+      bootstrapped.current = true;
+      clock.current = { server: data.now, received: performance.now() };
       setNow(data.now);
       setState(data);
       setError("");
@@ -73,9 +83,17 @@ export function Lobby({ initial }: { initial: Header }) {
     void refresh();
   }, [refresh]);
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now() + offset.current), 250);
+    const t = setInterval(
+      () => {
+        if (clock.current)
+          setNow(
+            clock.current.server + performance.now() - clock.current.received,
+          );
+      },
+      timedRound ? 250 : 1000,
+    );
     return () => clearInterval(t);
-  }, []);
+  }, [timedRound]);
   useEffect(() => {
     if (
       now >= info.next &&
@@ -86,6 +104,13 @@ export function Lobby({ initial }: { initial: Header }) {
       void refresh();
     }
   }, [now, info, refresh]);
+  useEffect(() => {
+    const resume = () => {
+      if (!document.hidden && !lock.current) void refresh();
+    };
+    document.addEventListener("visibilitychange", resume);
+    return () => document.removeEventListener("visibilitychange", resume);
+  }, [refresh]);
   useEffect(() => {
     if (modal) dialog.current?.showModal();
     else dialog.current?.close();
@@ -103,6 +128,8 @@ export function Lobby({ initial }: { initial: Header }) {
           await request(undefined, period);
         } catch {}
         setError((e as Error).message);
+        attempted.current = "";
+        retryTime.current = performance.now() + 3000;
       } finally {
         lock.current = false;
         setPending(false);
@@ -119,7 +146,13 @@ export function Lobby({ initial }: { initial: Header }) {
     [game, command],
   );
   useEffect(() => {
-    if (game?.phase !== "play" || now < game.deadline || lock.current) return;
+    if (
+      game?.phase !== "play" ||
+      now < game.deadline ||
+      lock.current ||
+      performance.now() < retryTime.current
+    )
+      return;
     const key = game.day + "/" + game.round;
     if (attempted.current === key) return;
     attempted.current = key;
@@ -232,6 +265,7 @@ export function Lobby({ initial }: { initial: Header }) {
         </div>
       </footer>
       <dialog
+        aria-label={modal === "rules" ? "Game rules" : "Credits"}
         ref={dialog}
         onCancel={() => setModal(null)}
         onClose={() => setModal(null)}

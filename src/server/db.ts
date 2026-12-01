@@ -19,7 +19,10 @@ async function connect(): Promise<Store> {
     return network(
       new Pool({ connectionString: process.env.DATABASE_URL, max: 4 }),
     );
-  if (process.env.VERCEL)
+  if (
+    process.env.VERCEL ||
+    (process.env.NODE_ENV === "production" && !process.env.LOCAL_DB_DIR)
+  )
     throw new Error("Configure DATABASE_URL for a hosted deployment.");
   const dir = process.env.LOCAL_DB_DIR || path.resolve(".data/postgres");
   if (dir !== "memory://") await mkdir(dir, { recursive: true });

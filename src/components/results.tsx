@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Award, ChevronDown, Share2, Trophy } from "lucide-react";
-import { rarity, shareText, type State } from "@/lib/contracts";
+import { rarity, rarityLevel, shareText, type State } from "@/lib/contracts";
 import { Button } from "./ui/button";
 import { countdown } from "./home";
 export function Results({ state, now }: { state: State; now: number }) {
@@ -8,6 +8,8 @@ export function Results({ state, now }: { state: State; now: number }) {
     rounds = game.rounds ?? [],
     [message, setMessage] = useState(""),
     [manual, setManual] = useState("");
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => title.current?.focus(), []);
   const rarest = rounds
     .filter((r) => r.points > 0)
     .sort((a, b) => b.points - a.points)[0];
@@ -38,13 +40,23 @@ export function Results({ state, now }: { state: State; now: number }) {
       <p className="kicker">
         <Award size={17} /> DAILY CHALLENGE № {state.number}
       </p>
-      <h1>That’s a wrap.</h1>
+      <h1 ref={title} tabIndex={-1}>
+        That’s a wrap.
+      </h1>
       <div className="result-banner">
         <div>
           <span className="kicker">FINAL SCORE</span>
           <h2>
             {game.total.toLocaleString()} <small>/ 7,000</small>
           </h2>
+          <div className="score-strip" aria-hidden="true">
+            {rounds.map((r) => (
+              <i
+                key={r.round}
+                className={r.points ? "r" + rarityLevel(r.points) : "miss"}
+              />
+            ))}
+          </div>
           <p>
             {rounds.filter((r) => r.outcome === "correct").length} of 7 correct
             · Leaderboard #{game.rank}
@@ -63,7 +75,7 @@ export function Results({ state, now }: { state: State; now: number }) {
       <div className="mini-stats">
         <div>
           <small>Daily streak</small>
-          <b>{state.streak} days</b>
+          <b>{state.streak} {state.streak === 1 ? "day" : "days"}</b>
         </div>
         <div>
           <small>Personal best</small>
@@ -95,7 +107,9 @@ export function Results({ state, now }: { state: State; now: number }) {
             <summary>
               <small>{String(r.round).padStart(2, "0")}</small>
               <strong>{r.film.title}</strong>
-              <b>{r.points} pts</b>
+              <b className={r.points ? "r" + rarityLevel(r.points) : "miss"}>
+                {r.points} pts
+              </b>
               <ChevronDown size={16} />
             </summary>
             <div>
@@ -110,6 +124,11 @@ export function Results({ state, now }: { state: State; now: number }) {
                   }[r.outcome]}
                 {r.character ? " as " + r.character : ""}
               </p>
+              {r.points > 0 && (
+                <p>
+                  {rarity(r.points)} · {r.points} points
+                </p>
+              )}
               <p>Most guessed · {r.common ?? "No correct guesses yet"}</p>
               <p>Other rare picks · {r.alternatives.join(", ")}</p>
             </div>

@@ -18,10 +18,23 @@ PostgreSQL is the deployment store. Local single-process development uses a pers
 
 ## Publication and scoring
 
-Daily editions are keyed by UTC date. A scheduled job prepares future dates. On a fresh installation the bootstrap path also prepares the current edition. A deterministic selection ranks eligible films within editorial tiers and penalizes recent use and repeated genres, decades, countries and franchises. Edition rows preserve the film, credited names, aliases, characters and points as an immutable snapshot, independent of later catalog updates.
+A UTC date owns one frozen edition. A player request prepares today's edition if needed. The job prepares today and the next two dates. Publication and catalog writes coordinate through database advisory locks. A transaction publishes all seven rounds together.
 
-A normalized billing/popularity prior is combined with historical valid-answer counts using 40 prior observations. Version 1 maps the smoothed probability to 100–1,000 points. The observed fraction uses the actor’s correct guesses divided by all resolved attempts for that film. Today's observations contribute to later editions only. Live percentages use all resolved attempts and are withheld below 10 attempts.
+For new editions the model estimates the probability of naming any credited performer in 25 seconds. It uses vote breadth, recognition of the principal cast, sustained audience interest in older films, franchise and editorial recognition, and capped current popularity. Prior completed UTC days contribute film-level correct and resolved attempts with 80 prior observations. Candidates are sorted by estimated success and divided into seven descending bands. The picker penalizes recent repeats and repeated genres, franchises, countries and decades. Production uses private randomness at publication. Simulations use reproducible seeds.
+
+Scoring version 2 estimates each actor's share of the film's correct picks. The prior combines cast billing and actor recognition. Historical counts gradually outweigh 80 prior picks. A common answer has a higher estimated probability and earns fewer points on the 100–1,000 scale. A failed round contributes to difficulty. Only correct picks of eligible actors contribute to rarity. The separate live reveal percentage shows the share of all resolved attempts and requires at least ten attempts. Official points come from the stored snapshot and player submission. Version 1 editions and their scores continue to load from their original records.
+
+Run `npm run simulate -- 14` to preview fourteen fixture editions and compare score percentiles for casual and enthusiast populations. Add `--films` after the day count for per-film distributions. The development CLI uses local catalog data and never reads or publishes official editions.
 
 ## Privacy and scope
 
 The official identity is a random browser cookie. Clearing cookies creates a new identity. No email, raw IP address or external analytics is needed for the MVP. Optional accounts, cross-device merging and the protected editorial dashboard belong to later milestones.
+
+## Milestone 2 implementation plan
+
+1. **Optional accounts.** Link an authenticated account to the existing player ID. Keep guest play available. Test interrupted sign-in, session renewal, logout and revocation before introducing cross-device play.
+2. **Cross-device continuation.** Resolve identity links transactionally. For a day with an existing official result, retain the published submission and its points. For competing in-progress games, choose one canonical game under lock and carry its original deadline forward. Specify the player-visible collision behavior before the migration. Test simultaneous linking and repeated callbacks.
+3. **Long-term statistics.** Derive account history, streaks, accuracy and rarity trends from immutable submissions. Paginate history and measure leaderboard queries with representative volumes. Compare account aggregates with the pre-link guest records.
+4. **Privacy and rollout.** Implement account export, deletion and session revocation. Specify the treatment of anonymous aggregate counts and published rankings. Rehearse migration and rollback on an anonymized database, then stage rollout with checks for duplicate official results and score drift.
+
+Before public catalog activation, populate a staging database with TMDB credentials, review its country, decade and genre distributions, and measure first-import duration. Calibrate modeled difficulty against observed round completion once real play data is available. Those checks can use the existing game and simulator.
