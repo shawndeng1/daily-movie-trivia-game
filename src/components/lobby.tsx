@@ -13,7 +13,8 @@ import {
   X,
 } from "lucide-react";
 import type { State } from "@/lib/contracts";
-import { Home, Rules } from "./home";
+import { Account } from "./account";
+import { Home, Rules, formatDay } from "./home";
 import { Round, type Act } from "./round";
 import { Results } from "./results";
 import { Records, type PageView } from "./records";
@@ -26,14 +27,33 @@ const nav = [
   { label: "Archive", Icon: Archive },
 ] as const;
 type Header = Pick<State, "day" | "next" | "number" | "now">;
-export function Lobby({ initial }: { initial: Header }) {
+export function Lobby({
+  initial,
+  initialAccount,
+  initialView,
+  practiceDay,
+  oauthFailed,
+}: {
+  initial: Header;
+  initialAccount: boolean;
+  initialView?: string;
+  practiceDay?: string;
+  oauthFailed: boolean;
+}) {
   const [state, setState] = useState<State | null>(null),
     [now, setNow] = useState(initial.now),
-    [view, setView] = useState<PageView>("Daily challenge");
+    [view, setView] = useState<PageView>(
+      initialAccount
+        ? "Account"
+        : (nav.find((v) => v.label === initialView)?.label ??
+            "Daily challenge"),
+    );
   const [active, setActive] = useState(false),
+    [recordsKey, setRecordsKey] = useState(""),
     [pending, setPending] = useState(false),
     [error, setError] = useState(""),
     [period, setPeriod] = useState("daily");
+  const [page, setPage] = useState(1);
   const [modal, setModal] = useState<"credits" | "rules" | null>(null);
   const dialog = useRef<HTMLDialogElement>(null),
     lock = useRef(false),
@@ -44,37 +64,52 @@ export function Lobby({ initial }: { initial: Header }) {
     sequence = useRef(0);
   const info = state ?? initial;
   const timedRound = state?.game?.phase === "play";
-  const request = useCallback(async (body?: object, p = "daily") => {
-    const ticket = ++sequence.current;
-    const send = () =>
-      fetch("/api/game?period=" + p, {
-        method: body ? "POST" : "GET",
-        cache: "no-store",
-        ...(body
-          ? {
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(body),
-            }
-          : {}),
-      });
-    // First visits in two tabs must agree on the browser's new cookie.
-    const res =
-      !body && !bootstrapped.current && navigator.locks
-        ? await navigator.locks.request("cast-call-session", send)
-        : await send();
-    if (!res.headers.get("content-type")?.includes("application/json"))
-      throw new Error("The game is temporarily unavailable. Please try again.");
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Couldn’t reach the game.");
-    if (ticket === sequence.current) {
-      bootstrapped.current = true;
-      clock.current = { server: data.now, received: performance.now() };
-      setNow(data.now);
-      setState(data);
-      setError("");
-    }
-    return data as State;
-  }, []);
+  const request = useCallback(
+    async (body?: object, p = "daily") => {
+      const ticket = ++sequence.current;
+      const send = () =>
+        fetch(
+          "/api/game?" +
+            new URLSearchParams({
+              period: p,
+              view,
+              page: String(page),
+              ...(practiceDay ? { practice: practiceDay } : {}),
+            }),
+          {
+            method: body ? "POST" : "GET",
+            cache: "no-store",
+            ...(body
+              ? {
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify(body),
+                }
+              : {}),
+          },
+        );
+      // First visits in two tabs must agree on the browser's new cookie.
+      const res =
+        !body && !bootstrapped.current && navigator.locks
+          ? await navigator.locks.request("cast-call-session", send)
+          : await send();
+      if (!res.headers.get("content-type")?.includes("application/json"))
+        throw new Error(
+          "The game is temporarily unavailable. Please try again.",
+        );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Couldn’t reach the game.");
+      if (ticket === sequence.current) {
+        bootstrapped.current = true;
+        clock.current = { server: data.now, received: performance.now() };
+        setNow(data.now);
+        setState(data);
+        setRecordsKey([view, page, p].join("/"));
+        setError("");
+      }
+      return data as State;
+    },
+    [page, view, practiceDay],
+  );
   const refresh = useCallback(
     () => request(undefined, period).catch((e) => setError(e.message)),
     [request, period],
@@ -160,11 +195,19 @@ export function Lobby({ initial }: { initial: Header }) {
   }, [now, game, act]);
   async function start() {
     if (!state || lock.current) return;
-    if (!state.game) await command({ action: "start", day: state.day });
+    if (!state.game)
+      await command({ action: "start", day: practiceDay ?? state.day });
     setActive(true);
     window.scrollTo({ top: 0, behavior: "instant" });
   }
   function change(v: PageView) {
+    if (practiceDay) {
+      window.location.assign(
+        v === "Account" ? "/?account=1" : "/?view=" + encodeURIComponent(v),
+      );
+      return;
+    }
+    setPage(1);
     setView(v);
     setActive(false);
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -195,6 +238,13 @@ export function Lobby({ initial }: { initial: Header }) {
               </button>
             ))}
           </nav>
+          <button
+            className="account-nav"
+            aria-current={view === "Account" ? "page" : undefined}
+            onClick={() => change("Account")}
+          >
+            Account
+          </button>
           <span className="streak">
             <Flame size={15} />
             {state?.streak ?? 0} day streak
@@ -228,6 +278,18 @@ export function Lobby({ initial }: { initial: Header }) {
                 act={act}
               />
             )
+          ) : practiceDay ? (
+            <section className="content-page">
+              <p className="kicker">ARCHIVE PRACTICE</p>
+              <h1>{formatDay(practiceDay, true)}</h1>
+              <p className="subtitle">
+                Play the original seven films. Practice scores stay separate
+                from daily standings and streaks.
+              </p>
+              <Button disabled={!state || pending} onClick={start}>
+                {game ? "Resume practice" : "Start practice"}
+              </Button>
+            </section>
           ) : (
             <Home
               info={info}
@@ -237,12 +299,27 @@ export function Lobby({ initial }: { initial: Header }) {
               onPlay={start}
             />
           )
+        ) : recordsKey !== [view, page, period].join("/") &&
+          view !== "Account" ? (
+          <p role="status">Loading your records…</p>
+        ) : view === "Account" && state ? (
+          <Account
+            key={state.account?.email ?? "guest"}
+            state={state}
+            refresh={() => request()}
+            oauthFailed={oauthFailed}
+          />
         ) : state ? (
           <Records
             view={view}
             state={state}
             period={period}
-            setPeriod={setPeriod}
+            page={page}
+            setPage={setPage}
+            setPeriod={(p) => {
+              setPage(1);
+              setPeriod(p);
+            }}
             onPlay={() => change("Daily challenge")}
           />
         ) : (
@@ -281,8 +358,9 @@ export function Lobby({ initial }: { initial: Header }) {
           <>
             <Rules />
             <p>
-              One official game per browser each UTC day. Skipped, incorrect and
-              late answers score zero. You can pause between rounds.
+              One official game per guest or account each UTC day. Skipped,
+              incorrect and late answers score zero. You can pause between
+              rounds.
             </p>
             <Button onClick={() => setModal(null)}>Got it</Button>
           </>

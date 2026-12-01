@@ -1251,3 +1251,120 @@ dialog > p {
     gap: 4px 12px;
   }
 }
+
+.account-nav,
+.account-page a,
+.archive-link a {
+  color: var(--gold);
+}
+.account-nav {
+  padding: 8px;
+  font-size: 13px;
+}
+.account-page {
+  max-width: 640px;
+}
+.account-page form,
+.account-page label {
+  display: grid;
+  gap: 8px;
+}
+.account-page form,
+.account-page details,
+.chart-grid section {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 20px;
+}
+.account-page form {
+  gap: 14px;
+  margin: 16px 0;
+}
+.account-page input:not([type="checkbox"]) {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #151613;
+  color: inherit;
+  padding: 10px;
+  font: inherit;
+  width: 100%;
+}
+.account-page .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.account-page p,
+.chart-grid p,
+.practice-summary {
+  color: #bfbfb6;
+}
+.account-actions,
+.pager {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 20px 0;
+}
+.account-page summary {
+  cursor: pointer;
+}
+.archive-link {
+  margin-left: auto;
+  display: grid;
+  gap: 4px;
+  text-align: right;
+}
+.personal-rank {
+  margin: 12px 0;
+  color: var(--gold);
+}
+.chart-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 16px;
+  margin-top: 20px;
+}
+.chart-grid h2 {
+  margin: 0;
+  font-size: 24px;
+}
+.chart-grid p {
+  font-size: 14px;
+  margin: 6px 0 16px;
+}
+.chart-row {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) minmax(30px, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  margin: 9px 0;
+}
+.chart-row meter {
+  width: 100%;
+  accent-color: var(--gold);
+}
+.chart-row b {
+  font-variant-numeric: tabular-nums;
+}
+.practice-summary {
+  padding: 14px 0;
+}
+@media (max-width: 730px) {
+  .account-nav {
+    margin-left: auto;
+    order: 1;
+  }
+  .header-inner .streak {
+    margin-left: 4px;
+  }
+  .archive-row {
+    flex-wrap: wrap;
+  }
+  .account-nav {
+    min-height: 44px;
+  }
+}

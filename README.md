@@ -26,6 +26,9 @@ Copy `.env.example` to `.env`. Local development can use the blank defaults. The
 | --- | --- |
 | DATABASE_URL | PostgreSQL connection string for hosting and multi-process development |
 | SESSION_SECRET | Shared random signing secret of at least 32 characters, required for production and network PostgreSQL. Generate with `openssl rand -hex 32` |
+| AUTH_BASE_URL | Public HTTPS origin for account routes. Localhost HTTP works without configuration |
+| GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET | Optional Google Web application client credentials |
+| AUTH_TRUSTED_IP_HEADER | Optional client IP header overwritten by your trusted proxy for per-source authentication limits |
 | TMDB_READ_TOKEN | Server-side TMDB API read token used by the catalog synchronization command |
 | CRON_SECRET | Authorizes the scheduled daily preparation route |
 | POSTGRES_PASSWORD | URL-safe PostgreSQL password for the local Compose stack |
@@ -43,19 +46,23 @@ Copy `.env.example` to `.env`. Local development can use the blank defaults. The
 npm run typecheck
 npm run lint
 npm test
-CATALOG_SCALE_TEST=1 npm test
+CATALOG_SCALE_TEST=1 LEADERBOARD_SCALE_TEST=1 npm test
 npm run simulate -- 14
 npm run build
 npx playwright install chromium
 npm run test:e2e
 ```
 
-On a machine with Google Chrome installed, use `PLAYWRIGHT_CHANNEL=chrome npm run test:e2e`. The browser suite starts an isolated server on port 3100 with an in-memory database. Unit tests cover rarity priors, smoothing, name normalization and ambiguous matches. Integration tests cover freezing, deadlines, concurrent duplicate moves, ordering, one official result and seven-round completion. CI runs the database suite against PostgreSQL, including a paginated synthetic 5,000-film import and a Milestone 1 migration fixture. Set TEST_DATABASE_URL to a disposable PostgreSQL database to repeat it locally. Each integration suite creates and removes its own schema. Set E2E_DATABASE_URL to a separate disposable database to exercise the production server with PostgreSQL.
+On a machine with Google Chrome installed, use `PLAYWRIGHT_CHANNEL=chrome npm run test:e2e`. The browser suite starts an isolated server on port 3100 with a temporary PGlite directory and a seeded archive edition. Unit tests cover rarity priors, smoothing, name normalization and ambiguous matches. Integration tests cover freezing, deadlines, concurrent duplicate moves, ordering, one official result and seven-round completion. CI runs the database suite against PostgreSQL, including a paginated synthetic 5,000-film import and a Milestone 1 migration fixture. Set TEST_DATABASE_URL to a disposable PostgreSQL database to repeat it locally. Each integration suite creates and removes its own schema. Set E2E_DATABASE_URL to a separate disposable database to exercise the production server with PostgreSQL.
 
 ## Milestone 1
 
 Implemented the timed daily game, cast validation, frozen scoring, resumable anonymous sessions, seven-round breakdowns and spoiler-free sharing. The lobby includes real statistics, ranked scores and a historical edition index. No seeded people or scores appear in the leaderboard.
 
-The [Milestone 1.5 review](docs/milestone-1.5.md) records the audit findings, verification results and release limitations. See the [architecture and milestone plan](docs/architecture.md) and [development catalog notes](docs/catalog.md). Optional accounts, expanded long-term statistics and account privacy management are planned for Milestone 2. Editorial roles, challenge editing, dispute tools, suspicious-play monitoring and production load testing are planned for Milestone 3.
+The [Milestone 1.5 review](docs/milestone-1.5.md) records the audit findings, verification results and release limitations. See the [architecture and milestone plan](docs/architecture.md) and [development catalog notes](docs/catalog.md).
+
+## Milestone 2
+
+Guests can play immediately. Open **Account** to register, sign in, transfer progress, manage your public name, revoke other devices, export data or delete your account. **Statistics**, **Leaderboard** and **Archive** include official records and separate historical practice. The implementation report covers account setup, merge rules, data retention, verification and the Milestone 3 plan. [Milestone 2 report](docs/milestone-2.md)
 
 TMDB requires attribution for its non-commercial API and a separate agreement for commercial use. The in-game credits include its approved logo and attribution. Consult the [TMDB API FAQ](https://developer.themoviedb.org/docs/faq) before a public commercial release.

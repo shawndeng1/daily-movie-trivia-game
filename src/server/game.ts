@@ -3,11 +3,11 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { database, rows, type Executor } from "./db";
 import { dayOffset, edition, isoDay, matchActor } from "./rules";
+import { playerRecords, type RecordOptions } from "./records";
 import type { Snapshot } from "./challenges";
 import type {
   Game,
   Outcome,
-  RankEntry,
   RecordEntry,
   Reveal,
   State,
@@ -54,13 +54,13 @@ async function getSession(
   db: Executor,
   user: string,
   day: string,
-  lock = false,
+  mode: "official" | "practice",
 ) {
   return (
     await rows<Session>(
       db,
       sql`SELECT id,day::text,phase,round,deadline,total FROM game_sessions
-    WHERE user_id=${user} AND day=${day} ${lock ? sql`FOR UPDATE` : sql``}`,
+    WHERE user_id=${user} AND day=${day} AND mode=${mode} AND NOT superseded FOR UPDATE`,
     )
   )[0];
 }
@@ -77,6 +77,7 @@ async function resolveRound(
   action: "answer" | "skip" | "timeout",
   answer = "",
   now = Date.now(),
+  practice = false,
 ) {
   const expired = now >= new Date(g.deadline).getTime();
   if (action === "timeout" && !expired)
@@ -95,7 +96,7 @@ async function resolveRound(
   const points = actor?.points ?? 0;
   await db.execute(sql`INSERT INTO player_submissions(game_id,day,round,actor_id,outcome,points)
     VALUES(${g.id},${g.day},${g.round},${actor?.id ?? null},${outcome},${points})`);
-  if (actor)
+  if (actor && !practice)
     await db.execute(sql`INSERT INTO answer_distributions(day,round,actor_id,count) VALUES(${g.day},${g.round},${actor.id},1)
     ON CONFLICT(day,round,actor_id) DO UPDATE SET count=answer_distributions.count+1`);
   await db.execute(
@@ -109,20 +110,45 @@ async function databaseTime(db: Executor) {
   );
   return new Date(clock.now).getTime();
 }
-export async function perform(user: string, cmd: Command, at?: number) {
+async function lockPlayer(db: Executor, user: string) {
+  if (
+    !(await rows(db, sql`SELECT id FROM users WHERE id=${user} FOR UPDATE`))
+      .length
+  )
+    throw new GameError("Your session changed. Reload the lobby.", 401);
+}
+export async function perform(
+  user: string,
+  cmd: Command,
+  at?: number,
+  practice = false,
+) {
   const db = await database();
   await db.transaction(async (tx) => {
+    await lockPlayer(tx, user);
+    const mode = practice ? "practice" : "official";
     const g =
-      cmd.action === "start" ? null : await getSession(tx, user, cmd.day, true);
+      cmd.action === "start" ? null : await getSession(tx, user, cmd.day, mode);
     const now = at ?? (await databaseTime(tx));
     const day = isoDay(new Date(now));
-    if (day !== cmd.day)
+    if (
+      practice &&
+      (cmd.day >= day ||
+        !(
+          await rows(
+            tx,
+            sql`SELECT day FROM daily_challenges WHERE day=${cmd.day}`,
+          )
+        ).length)
+    )
+      throw new GameError("Choose a published past challenge.", 400);
+    if (!practice && day !== cmd.day)
       throw new GameError(
         "A new daily challenge is available. Return to the lobby.",
       );
     if (cmd.action === "start") {
-      await tx.execute(sql`INSERT INTO game_sessions(id,user_id,day,round,phase,deadline)
-        VALUES(${randomUUID()},${user},${day},1,'play',${new Date(now + 25000).toISOString()}) ON CONFLICT(user_id,day) DO NOTHING`);
+      await tx.execute(sql`INSERT INTO game_sessions(id,user_id,day,round,phase,deadline,mode,started_at)
+        VALUES(${randomUUID()},${user},${cmd.day},1,'play',${new Date(now + 25000).toISOString()},${mode},${new Date(now).toISOString()}) ON CONFLICT(user_id,day,mode) WHERE NOT superseded DO NOTHING`);
       return;
     }
     if (!g || g.round !== cmd.round)
@@ -142,6 +168,7 @@ export async function perform(user: string, cmd: Command, at?: number) {
       cmd.action,
       cmd.action === "answer" ? cmd.answer : "",
       now,
+      practice,
     );
   });
 }
@@ -191,11 +218,12 @@ export async function gameView(
   user: string,
   day: string,
   now = Date.now(),
+  practice = false,
 ): Promise<Game | null> {
-  const g = await getSession(db, user, day, true);
+  const g = await getSession(db, user, day, practice ? "practice" : "official");
   if (!g) return null;
   if (g.phase === "play" && now >= new Date(g.deadline).getTime()) {
-    await resolveRound(db, g, "timeout", "", now);
+    await resolveRound(db, g, "timeout", "", now, practice);
     g.phase = "reveal";
   }
   const [current] = await rows<{ film: Game["film"] }>(
@@ -203,6 +231,7 @@ export async function gameView(
     sql`SELECT snapshot->'film' AS film FROM challenge_questions WHERE day=${g.day} AND round=${g.round}`,
   );
   const game: Game = {
+    ...(practice ? { practice: true as const } : {}),
     day,
     round: g.round,
     phase: g.phase,
@@ -216,20 +245,32 @@ export async function gameView(
     db,
     sql`SELECT s.round,s.actor_id,s.outcome,s.points,q.snapshot,
       coalesce(d.count,0) AS picks,
-      (SELECT count(*)::int FROM player_submissions p WHERE p.day=s.day AND p.round=s.round) AS attempts,
-      (SELECT a.actor_id FROM answer_distributions a WHERE a.day=s.day AND a.round=s.round
+      (SELECT count(*)::int FROM official_submissions p WHERE p.day=s.day AND p.round=s.round) AS attempts,
+      (SELECT a.actor_id FROM answer_distributions a WHERE a.day=s.day AND a.round=s.round AND a.count>0
        ORDER BY a.count DESC,a.actor_id LIMIT 1) AS common_actor
       FROM player_submissions s JOIN challenge_questions q USING(day,round)
       LEFT JOIN answer_distributions d USING(day,round,actor_id)
       WHERE s.game_id=${g.id} AND (${completed} OR s.round=${g.round}) ORDER BY s.round`,
   );
-  if (!completed) game.reveal = reveal(submissions[0], false);
+  if (!completed) {
+    game.reveal = reveal(submissions[0], false);
+    if (practice) {
+      Object.assign(game.reveal, {
+        example: undefined,
+        name: null,
+        character: null,
+        photo: null,
+        percent: null,
+      });
+    }
+  }
   if (completed) {
     game.rounds = submissions.map((s) => reveal(s, true));
+    if (practice) return game;
     const [position] = await rows<{ n: number; better: number }>(
       db,
       sql`SELECT count(*)::int AS n,count(*) FILTER(WHERE total>${g.total})::int AS better
-      FROM game_sessions WHERE day=${day} AND finished_at IS NOT NULL`,
+      FROM official_games WHERE day=${day} AND finished_at IS NOT NULL`,
     );
     game.rank = position.better + 1;
     game.percentile =
@@ -237,7 +278,7 @@ export async function gameView(
   }
   return game;
 }
-export function streak(history: RecordEntry[], day: string) {
+export function streak(history: Pick<RecordEntry, "day">[], day: string) {
   const played = new Set(history.map((h) => h.day));
   let expected = played.has(day) ? day : dayOffset(day, -1),
     n = 0;
@@ -252,48 +293,33 @@ export async function loadState(
   name: string,
   period = "daily",
   at?: number,
+  options: RecordOptions = {},
 ): Promise<State> {
   const db = await database();
   const { game, day } = await db.transaction(async (tx) => {
+    await lockPlayer(tx, user);
     const now = at ?? (await databaseTime(tx));
     const day = isoDay(new Date(now));
-    return { game: await gameView(tx, user, day, now), day };
+    if (options.practiceDay && options.practiceDay >= day)
+      throw new GameError("Choose a past challenge.", 400);
+    return {
+      game: await gameView(
+        tx,
+        user,
+        options.practiceDay ?? day,
+        now,
+        Boolean(options.practiceDay),
+      ),
+      day,
+    };
   });
-  const history = await rows<RecordEntry>(
-    db,
-    sql`SELECT g.day::text,g.total,count(*) FILTER(WHERE s.outcome='correct')::int AS correct
-      FROM game_sessions g JOIN player_submissions s ON s.game_id=g.id WHERE g.user_id=${user} AND g.finished_at IS NOT NULL
-      GROUP BY g.id ORDER BY g.day DESC`,
-  );
-  const from =
-    period === "all"
-      ? "1900-01-01"
-      : period === "monthly"
-        ? day.slice(0, 7) + "-01"
-        : period === "weekly"
-          ? dayOffset(day, -((new Date(day).getUTCDay() + 6) % 7))
-          : day;
-  const leaders = await rows<RankEntry>(
-    db,
-    sql`WITH scores AS (SELECT u.id,u.display_name AS name,sum(g.total)::int AS total FROM game_sessions g
-      JOIN users u ON u.id=g.user_id WHERE g.finished_at IS NOT NULL AND g.day BETWEEN ${from} AND ${day} GROUP BY u.id)
-      SELECT name,total,(id=${user}) AS mine,rank() OVER(ORDER BY total DESC)::int AS rank FROM scores ORDER BY total DESC,name LIMIT 100`,
-  );
-  const archive = await rows<{ day: string; players: number }>(
-    db,
-    sql`SELECT c.day::text,count(g.finished_at)::int AS players FROM daily_challenges c
-      LEFT JOIN game_sessions g ON c.day=g.day WHERE c.day<${day} GROUP BY c.day ORDER BY c.day DESC LIMIT 60`,
-  );
   return {
     day,
-    number: edition(day),
+    number: edition(options.practiceDay ?? day),
     now: at ?? (await databaseTime(db)),
     next: Date.parse(dayOffset(day, 1)),
     name,
     game,
-    history,
-    streak: streak(history, day),
-    archive: archive.map((a) => ({ ...a, number: edition(a.day) })),
-    leaders,
+    ...(await playerRecords(db, user, day, period, options)),
   };
 }

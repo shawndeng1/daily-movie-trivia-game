@@ -67,8 +67,60 @@ it("upgrades a Milestone 1 database while preserving its published score and edi
     (${id},${user},${day},1,'reveal',now(),619)`);
   await db.execute(sql`INSERT INTO player_submissions(game_id,day,round,actor_id,outcome,points)
     VALUES(${id},${day},1,1,'correct',619)`);
+  // Stop at the actual 1.5 schema with a live deadline before applying 005.
+  const baseline = "004_catalog_and_game.sql";
+  for (const statement of (await readFile("migrations/" + baseline, "utf8"))
+    .split(";")
+    .map((s) => s.trim())
+    .filter(Boolean))
+    await db.execute(sql.raw(statement));
+  await db.execute(
+    sql`INSERT INTO schema_migrations(name) VALUES(${baseline})`,
+  );
+  const before = await rows(
+    db,
+    sql`SELECT id,deadline,phase,round,total FROM game_sessions`,
+  );
+  const upgrade = await readFile(
+    "migrations/005_accounts_and_practice.sql",
+    "utf8",
+  );
+  await expect(
+    db.transaction(async (tx) => {
+      for (const stmt of upgrade
+        .split(";")
+        .map((s) => s.trim())
+        .filter(Boolean))
+        await tx.execute(sql.raw(stmt));
+      expect(
+        await rows(
+          tx,
+          sql`SELECT id,deadline,phase,round,total FROM official_games`,
+        ),
+      ).toEqual(before);
+      throw new Error("rehearsed rollback");
+    }),
+  ).rejects.toThrow("rehearsed rollback");
+  expect(
+    await rows(db, sql`SELECT to_regclass('official_games')::text AS migrated`),
+  ).toEqual([{ migrated: null }]);
+  expect(
+    await rows(
+      db,
+      sql`SELECT id,deadline,phase,round,total FROM game_sessions`,
+    ),
+  ).toEqual(before);
   await migrate();
   await migrate();
+  expect(
+    await rows(
+      db,
+      sql`SELECT id,deadline,phase,round,total FROM official_games`,
+    ),
+  ).toEqual(before);
+  expect(
+    await rows(db, sql`SELECT public_alias FROM users WHERE id=${user}`),
+  ).toEqual([{ public_alias: "Returning viewer" }]);
   await prepareDay(day);
   expect(
     await rows(

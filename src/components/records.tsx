@@ -1,25 +1,49 @@
 import { Archive, BarChart3, CalendarDays, Trophy } from "lucide-react";
-import type { State } from "@/lib/contracts";
+import { tierNames, type State } from "@/lib/contracts";
 import { formatDay } from "./home";
 import { Button } from "./ui/button";
 
 export type PageView =
-  "Daily challenge" | "Statistics" | "Leaderboard" | "Archive";
+  "Daily challenge" | "Statistics" | "Leaderboard" | "Archive" | "Account";
 export function Records({
   view,
   state,
   period,
   setPeriod,
+  page,
+  setPage,
   onPlay,
 }: {
   view: PageView;
   state: State;
   period: string;
   setPeriod: (p: string) => void;
+  page: number;
+  setPage: (page: number) => void;
   onPlay: () => void;
 }) {
   const history = state.history,
-    games = history.length;
+    games = state.summary.games;
+  const pager = (more: boolean) =>
+    (page > 1 || more) && (
+      <div className="pager">
+        <Button
+          variant="outline"
+          disabled={page === 1}
+          onClick={() => setPage(page - 1)}
+        >
+          Previous
+        </Button>
+        <span>Page {page}</span>
+        <Button
+          variant="outline"
+          disabled={!more}
+          onClick={() => setPage(page + 1)}
+        >
+          Next
+        </Button>
+      </div>
+    );
   const empty = (Icon: typeof Trophy, title: string, description: string) => (
     <div className="empty">
       <Icon size={30} />
@@ -48,6 +72,16 @@ export function Records({
             </button>
           ))}
         </div>
+        <p className="subtitle">
+          Completed official games earn points. Weekly totals start Monday at
+          00:00 UTC. Equal totals share a rank.
+        </p>
+        {state.personalRank && (
+          <p className="personal-rank">
+            Your position <b>#{state.personalRank.rank}</b> ·{" "}
+            {state.personalRank.total.toLocaleString()} points
+          </p>
+        )}
         {state.leaders.length ? (
           <div className="table-list">
             <div className="table-head">
@@ -73,6 +107,7 @@ export function Records({
             "Finish a challenge to put your score on the board.",
           )
         )}
+        {pager(state.more.leaders)}
       </section>
     );
   if (view === "Archive")
@@ -91,11 +126,16 @@ export function Records({
                   <strong>Daily Challenge № {a.number}</strong>
                   <p>{formatDay(a.day, true)}</p>
                 </div>
-                <b>
-                  {history
-                    .find((h) => h.day === a.day)
-                    ?.total.toLocaleString() ?? "Unplayed"}
-                </b>
+                <div className="archive-link">
+                  {a.officialTotal !== null && (
+                    <small>Official · {a.officialTotal} pts</small>
+                  )}
+                  <a href={"/?practice=" + a.day}>
+                    {a.practiceTotal === null
+                      ? "Play practice"
+                      : "Practice · " + a.practiceTotal + " pts"}
+                  </a>
+                </div>
               </div>
             ))}
           </div>
@@ -106,6 +146,7 @@ export function Records({
             "Past daily challenges will appear here after the next UTC reset.",
           )
         )}
+        {pager(state.more.archive)}
       </section>
     );
   return (
@@ -118,26 +159,14 @@ export function Records({
       <div className="mini-stats">
         {[
           ["Games played", games],
+          ["Personal best", state.summary.best.toLocaleString()],
+          ["Average score", state.summary.average.toLocaleString()],
+          ["Correct answers", state.summary.accuracy + "%"],
+          ["Longest streak", state.summary.longest + " days"],
           [
-            "Personal best",
-            Math.max(0, ...history.map((h) => h.total)).toLocaleString(),
+            "Current streak",
+            state.streak + (state.streak === 1 ? " day" : " days"),
           ],
-          [
-            "Average score",
-            games
-              ? Math.round(history.reduce((a, b) => a + b.total, 0) / games)
-              : 0,
-          ],
-          [
-            "Correct answers",
-            (games
-              ? Math.round(
-                  (100 * history.reduce((a, b) => a + b.correct, 0)) /
-                    (7 * games),
-                )
-              : 0) + "%",
-          ],
-          ["Current streak", state.streak + (state.streak === 1 ? " day" : " days")],
         ].map(([a, b]) => (
           <div key={a}>
             <small>{a}</small>
@@ -145,6 +174,72 @@ export function Records({
           </div>
         ))}
       </div>
+      {state.statistics && (
+        <>
+          {state.statistics.rarest && (
+            <p className="highlight">
+              Rarest correct answer · <b>{state.statistics.rarest.name}</b> in{" "}
+              {state.statistics.rarest.film} · {state.statistics.rarest.points}{" "}
+              pts
+            </p>
+          )}
+          {games > 0 && (
+            <div className="chart-grid">
+              <section>
+                <h2>Performance by round</h2>
+                <p>Average points and accuracy at each difficulty</p>
+                {state.statistics.rounds.map((r) => (
+                  <div className="chart-row" key={r.round}>
+                    <span>
+                      {r.round} · {tierNames[r.round - 1]}
+                    </span>
+                    <meter
+                      aria-label={"Average points in round " + r.round}
+                      min={0}
+                      max={1000}
+                      value={r.average}
+                    />
+                    <b>
+                      {r.average} pts · {r.accuracy}%
+                    </b>
+                  </div>
+                ))}
+              </section>
+              <section>
+                <h2>Score distribution</h2>
+                <p>Official games by final score</p>
+                {Array.from({ length: 7 }, (_, i) => {
+                  const count =
+                    state.statistics!.distribution.find((b) => b.band === i)
+                      ?.games ?? 0;
+                  return (
+                    <div className="chart-row" key={i}>
+                      <span>
+                        {(i * 1000).toLocaleString()}–
+                        {(i === 6 ? 7000 : (i + 1) * 1000 - 1).toLocaleString()}
+                      </span>
+                      <meter
+                        aria-label={"Games in score band " + (i + 1)}
+                        min={0}
+                        max={games}
+                        value={count}
+                      />
+                      <b>{count}</b>
+                    </div>
+                  );
+                })}
+              </section>
+            </div>
+          )}
+          <p className="practice-summary">
+            Archive practice · {state.statistics.practice.games} completed
+            {state.statistics.practice.games > 0 &&
+              " · Best " +
+                state.statistics.practice.best.toLocaleString() +
+                " pts"}
+          </p>
+        </>
+      )}
       <div className="section-title">
         <h2>Daily history</h2>
         <span />
@@ -156,7 +251,9 @@ export function Records({
               <CalendarDays />
               <div>
                 <strong>{formatDay(h.day, true)}</strong>
-                <p>{h.correct} / 7 correct</p>
+                <p>
+                  {h.correct} / 7 correct · Daily rank #{h.rank}
+                </p>
               </div>
               <b>{h.total.toLocaleString()} pts</b>
             </div>
@@ -169,6 +266,7 @@ export function Records({
           "Complete your first daily challenge to see your score history.",
         )
       )}
+      {pager(state.more.history)}
     </section>
   );
 }

@@ -20,6 +20,7 @@ export interface Reveal {
   example?: { name: string; character: string; photo: string | null };
 }
 export interface Game {
+  practice?: true;
   day: string;
   round: number;
   phase: "play" | "reveal" | "results";
@@ -35,6 +36,7 @@ export interface RecordEntry {
   day: string;
   total: number;
   correct: number;
+  rank: number;
 }
 export interface RankEntry {
   name: string;
@@ -51,7 +53,30 @@ export interface State {
   game: Game | null;
   history: RecordEntry[];
   streak: number;
-  archive: { day: string; number: number; players: number }[];
+  summary: {
+    games: number;
+    best: number;
+    average: number;
+    accuracy: number;
+    longest: number;
+  };
+  statistics?: {
+    rounds: { round: number; average: number; accuracy: number }[];
+    distribution: { band: number; games: number }[];
+    rarest: { name: string; film: string; points: number } | null;
+    practice: { games: number; best: number };
+  };
+  personalRank: RankEntry | null;
+  more: { leaders: boolean; archive: boolean; history: boolean };
+  account?: { email: string; publishName: boolean } | null;
+  googleEnabled?: boolean;
+  archive: {
+    day: string;
+    number: number;
+    players: number;
+    officialTotal: number | null;
+    practiceTotal: number | null;
+  }[];
   leaders: RankEntry[];
 }
 export const rarityTiers = [

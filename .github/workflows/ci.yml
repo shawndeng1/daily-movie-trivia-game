@@ -26,7 +26,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
-        env: { CATALOG_SCALE_TEST: "1" }
+        env: { CATALOG_SCALE_TEST: "1", LEADERBOARD_SCALE_TEST: "1" }
       - run: npm run simulate -- 14
       - run: npm run build
       - run: npx playwright install --with-deps chromium

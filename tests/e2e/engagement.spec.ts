@@ -1,0 +1,173 @@
+import { test, expect } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+
+test("register during a game, resume on another device, manage privacy and revoke access", async ({
+  page,
+  browser,
+}) => {
+  const email = randomUUID() + "@example.test",
+    password = "A long test passphrase";
+  await page.goto("/");
+  await page.getByRole("button", { name: "Play today's challenge" }).click();
+  const first = await (await page.request.get("/api/game")).json();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByRole("button", { name: "Register", exact: true }).click();
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Account settings" }),
+  ).toBeVisible();
+  await page
+    .getByLabel("Display name", { exact: true })
+    .fill("New Screen Name");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByText("Settings saved.")).toBeVisible();
+  const second = await browser.newContext({ baseURL: "http://127.0.0.1:3100" });
+  try {
+    expect((await second.request.get("/api/account")).status()).toBe(401);
+    expect(
+      (
+        await second.request.post("/api/auth/sign-in/email", {
+          headers: { origin: "http://127.0.0.1:3100" },
+          data: { email, password: "wrong-password" },
+        })
+      ).ok(),
+    ).toBe(false);
+    expect(
+      (
+        await second.request.post("/api/auth/sign-in/email", {
+          headers: { origin: "http://127.0.0.1:3100" },
+          data: { email, password },
+        })
+      ).ok(),
+    ).toBe(true);
+    const resumed = await (await second.request.get("/api/game")).json();
+    expect(resumed.game.deadline).toBe(first.game.deadline);
+    expect(resumed.game.film).toEqual(first.game.film);
+    const exported = await (await second.request.get("/api/account")).json();
+    expect(exported.email).toBe(email);
+    expect(exported.displayName).toBe("New Screen Name");
+    expect(exported.publishName).toBe(false);
+    expect(exported.games).toHaveLength(1);
+    expect(JSON.stringify(exported)).not.toContain(password);
+    await page.getByRole("button", { name: "Sign out other devices" }).click();
+    await expect(page.getByText("Other devices signed out.")).toBeVisible();
+    expect((await second.request.get("/api/account")).status()).toBe(401);
+    await page.getByText("Delete account", { exact: true }).click();
+    await page.getByLabel("Type DELETE to confirm").fill("DELETE");
+    await page
+      .getByRole("button", { name: "Permanently delete account" })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Your account" }),
+    ).toBeVisible();
+    expect((await page.request.get("/api/account")).status()).toBe(401);
+    expect(
+      (
+        await second.request.post("/api/auth/sign-in/email", {
+          headers: { origin: "http://127.0.0.1:3100" },
+          data: { email, password },
+        })
+      ).ok(),
+    ).toBe(false);
+  } finally {
+    await second.close();
+  }
+});
+
+test("plays an archive edition on mobile and keeps official records empty", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto("/?view=Archive");
+  await page.getByRole("link", { name: "Play practice" }).first().click();
+  await page.getByRole("button", { name: "Start practice" }).click();
+  await expect(
+    page.getByText("ARCHIVE PRACTICE", { exact: true }),
+  ).toBeVisible();
+  for (let round = 1; round <= 7; round++) {
+    await page.getByRole("button", { name: "Skip", exact: true }).click();
+    await expect(page.getByText("One credited answer")).toHaveCount(0);
+    await page
+      .getByRole("button", {
+        name: round === 7 ? "See my results" : "Next movie",
+      })
+      .click();
+  }
+  await expect(
+    page.getByText("Practice result", { exact: false }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Statistics", exact: true }).click();
+  await expect(
+    page.getByText("Archive practice · 1 completed", { exact: false }),
+  ).toBeVisible();
+  await expect(page.getByText("Your record starts here.")).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
+
+test("keeps exports and settings scoped to the signed-in player", async ({
+  browser,
+}) => {
+  const contexts = await Promise.all(
+    [1, 2].map(() => browser.newContext({ baseURL: "http://127.0.0.1:3100" })),
+  );
+  try {
+    const emails = contexts.map(() => randomUUID() + "@example.test");
+    for (const [i, ctx] of contexts.entries()) {
+      const result = await ctx.request.post("/api/auth/sign-up/email", {
+        data: { email: emails[i], password: "another long passphrase" },
+      });
+      expect(result.ok()).toBe(true);
+      expect(await result.json()).toEqual({ ok: true });
+    }
+    const [first, second] = contexts;
+    const owner = await (await first.request.get("/api/account")).json();
+    const origin = "http://127.0.0.1:3100";
+    await second.request.post("/api/account", {
+      headers: { origin },
+      data: {
+        action: "settings",
+        name: "Second Viewer",
+        publish: true,
+        email: emails[0],
+      },
+    });
+    const own = await (
+      await second.request.get("/api/account?email=" + emails[0])
+    ).json();
+    expect(own).toMatchObject({
+      email: emails[1],
+      displayName: "Second Viewer",
+      publishName: true,
+    });
+    expect(
+      (await (await first.request.get("/api/account")).json()).displayName,
+    ).toBe(owner.displayName);
+    const bad = await second.request.post("/api/account", {
+      headers: { origin },
+      data: { action: "settings", name: "<invalid>", publish: true },
+    });
+    expect(bad.status()).toBe(400);
+    const denied = await second.request.post("/api/account", {
+      headers: { origin: "https://unrelated.example" },
+      data: { action: "delete", confirmation: "DELETE" },
+    });
+    expect(denied.status()).toBe(403);
+    expect(
+      (
+        await second.request.post("/api/auth/sign-out", {
+          headers: { origin },
+          data: {},
+        })
+      ).ok(),
+    ).toBe(true);
+    expect((await second.request.get("/api/account")).status()).toBe(401);
+  } finally {
+    await Promise.all(contexts.map((c) => c.close()));
+  }
+});

@@ -93,7 +93,7 @@ export async function prepareDay(day: string) {
         FROM movie_cast c JOIN actors a ON a.id=c.actor_id GROUP BY c.movie_id
       ), history AS (
         SELECT q.movie_id,count(*)::int AS attempts,count(*) FILTER(WHERE s.outcome='correct')::int AS successes
-        FROM player_submissions s JOIN challenge_questions q USING(day,round) WHERE q.day<${cutoff} GROUP BY q.movie_id
+        FROM official_submissions s JOIN challenge_questions q USING(day,round) WHERE q.day<${cutoff} GROUP BY q.movie_id
       )
       SELECT m.id,title,release_year AS year,poster,genres,country,franchise,votes,popularity,
         CASE WHEN curated THEN tier END AS "curatedTier", credits.recognition AS "castRecognition",

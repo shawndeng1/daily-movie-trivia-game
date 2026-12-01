@@ -16,7 +16,7 @@ async function readKey(file: string) {
     );
   return key;
 }
-async function secret() {
+export async function sessionSecret() {
   if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 32)
     return process.env.SESSION_SECRET;
   if (
@@ -49,7 +49,7 @@ async function secret() {
 }
 let signingKey: Promise<string> | undefined;
 export async function identity(cookie?: string, create = true) {
-  const key = await (signingKey ??= secret().catch((error) => {
+  const key = await (signingKey ??= sessionSecret().catch((error) => {
     signingKey = undefined;
     throw error;
   }));
@@ -80,6 +80,25 @@ export async function identity(cookie?: string, create = true) {
   if (!create) return null;
   const id = randomUUID(),
     sessionId = randomUUID();
+  const name = playerAlias(id);
+  await db.transaction(async (tx) => {
+    await tx.execute(
+      sql`INSERT INTO users(id,display_name,public_alias) VALUES(${id},${name},${name})`,
+    );
+    await tx.execute(
+      sql`INSERT INTO anonymous_sessions(id,user_id) VALUES(${sessionId},${id})`,
+    );
+  });
+  return {
+    id,
+    name,
+    sessionId,
+    setCookie: true,
+    cookie: sessionId + "." + sign(sessionId),
+  };
+}
+
+export function playerAlias(id: string) {
   const words = [
     "Velvet",
     "Silver",
@@ -100,25 +119,11 @@ export async function identity(cookie?: string, create = true) {
     "Grip",
     "Gaffer",
   ];
-  const name =
+  return (
     words[parseInt(id[0], 16) % 8] +
     " " +
     roles[parseInt(id[1], 16) % 8] +
     " " +
-    id.slice(-3).toUpperCase();
-  await db.transaction(async (tx) => {
-    await tx.execute(
-      sql`INSERT INTO users(id,display_name) VALUES(${id},${name})`,
-    );
-    await tx.execute(
-      sql`INSERT INTO anonymous_sessions(id,user_id) VALUES(${sessionId},${id})`,
-    );
-  });
-  return {
-    id,
-    name,
-    sessionId,
-    setCookie: true,
-    cookie: sessionId + "." + sign(sessionId),
-  };
+    id.slice(-3).toUpperCase()
+  );
 }

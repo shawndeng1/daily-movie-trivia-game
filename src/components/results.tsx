@@ -38,7 +38,9 @@ export function Results({ state, now }: { state: State; now: number }) {
   return (
     <section className="content-page">
       <p className="kicker">
-        <Award size={17} /> DAILY CHALLENGE № {state.number}
+        <Award size={17} />{" "}
+        {game.practice ? "ARCHIVE PRACTICE" : "DAILY CHALLENGE"} №{" "}
+        {state.number}
       </p>
       <h1 ref={title} tabIndex={-1}>
         That’s a wrap.
@@ -59,35 +61,41 @@ export function Results({ state, now }: { state: State; now: number }) {
           </div>
           <p>
             {rounds.filter((r) => r.outcome === "correct").length} of 7 correct
-            · Leaderboard #{game.rank}
+            {game.practice
+              ? "· Practice result"
+              : "· Leaderboard #" + game.rank}
             {game.percentile ? ` · Top ${game.percentile}%` : ""}
           </p>
         </div>
-        <Button onClick={share}>
-          <Share2 size={17} />
-          Share results
-        </Button>
+        {!game.practice && (
+          <Button onClick={share}>
+            <Share2 size={17} />
+            Share results
+          </Button>
+        )}
       </div>
       <p role="status">{message}</p>
       {manual && (
         <textarea aria-label="Spoiler-free results" readOnly value={manual} />
       )}
-      <div className="mini-stats">
-        <div>
-          <small>Daily streak</small>
-          <b>{state.streak} {state.streak === 1 ? "day" : "days"}</b>
+      {!game.practice && (
+        <div className="mini-stats">
+          <div>
+            <small>Daily streak</small>
+            <b>
+              {state.streak} {state.streak === 1 ? "day" : "days"}
+            </b>
+          </div>
+          <div>
+            <small>Personal best</small>
+            <b>{state.summary.best.toLocaleString()}</b>
+          </div>
+          <div>
+            <small>Next challenge</small>
+            <b>{countdown(state.next - now)}</b>
+          </div>
         </div>
-        <div>
-          <small>Personal best</small>
-          <b>
-            {Math.max(0, ...state.history.map((h) => h.total)).toLocaleString()}
-          </b>
-        </div>
-        <div>
-          <small>Next challenge</small>
-          <b>{countdown(state.next - now)}</b>
-        </div>
-      </div>
+      )}
       {rarest && (
         <div className="highlight">
           <Trophy size={21} />

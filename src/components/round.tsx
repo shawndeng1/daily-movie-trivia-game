@@ -82,7 +82,8 @@ export function Round({
     >
       <div className="game-top">
         <span className="kicker">
-          <span className="live-dot" /> NOW PLAYING
+          <span className="live-dot" />{" "}
+          {game.practice ? "ARCHIVE PRACTICE" : "NOW PLAYING"}
         </span>
         <span className="score">
           <Trophy size={18} />

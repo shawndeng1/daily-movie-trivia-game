@@ -28,7 +28,7 @@ Run `npm run simulate -- 14` to preview fourteen fixture editions and compare sc
 
 ## Privacy and scope
 
-The official identity is a random browser cookie. Clearing cookies creates a new identity. No email, raw IP address or external analytics is needed for the MVP. Optional accounts, cross-device merging and the protected editorial dashboard belong to later milestones.
+Guest games belong to a signed browser session. Optional Better Auth accounts can claim that history and supply a common player identity on multiple devices. The game service reads the authenticated account or valid guest grant from the request. Competitive queries use canonical official games. Archival practice uses the original frozen questions and a separate attempt per player and edition. The Milestone 2 report documents the full ownership and retention rules. [Account and game architecture](milestone-2.md)
 
 ## Milestone 2 implementation plan
 
@@ -38,3 +38,7 @@ The official identity is a random browser cookie. Clearing cookies creates a new
 4. **Privacy and rollout.** Implement account export, deletion and session revocation. Specify the treatment of anonymous aggregate counts and published rankings. Rehearse migration and rollback on an anonymized database, then stage rollout with checks for duplicate official results and score drift.
 
 Before public catalog activation, populate a staging database with TMDB credentials, review its country, decade and genre distributions, and measure first-import duration. Calibrate modeled difficulty against observed round completion once real play data is available. Those checks can use the existing game and simulator.
+
+## Milestone 3 implementation plan
+
+The next milestone covers editorial authorization, future-edition management, dispute review, operational monitoring and production load testing. The sequence and acceptance checks are in the [Milestone 3 plan](milestone-2.md#milestone-3-implementation-plan).

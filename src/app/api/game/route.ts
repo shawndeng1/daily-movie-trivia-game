@@ -1,42 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sql } from "drizzle-orm";
 import { prepareCurrent } from "@/server/challenges";
-import { identity } from "@/server/identity";
+import { requestPlayer } from "@/server/players";
+import { googleEnabled } from "@/server/auth";
+import { readJSON } from "@/server/http";
+import { z } from "zod";
 import { Command, GameError, loadState, perform } from "@/server/game";
 import { database, rows } from "@/server/db";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const headers = { "Cache-Control": "private, no-store" };
-async function readCommand(request: Request) {
-  if (
-    request.headers.get("content-type")?.split(";")[0].trim() !==
-    "application/json"
-  )
-    throw new GameError("Expected a JSON command.", 415);
-  const maxBytes = 1200;
-  if (Number(request.headers.get("content-length")) > maxBytes)
-    throw new GameError("Command is too large.", 413);
-  const reader = request.body?.getReader();
-  if (!reader) throw new GameError("Missing command.", 400);
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    bytes += value.byteLength;
-    if (bytes > maxBytes) {
-      await reader.cancel();
-      throw new GameError("Command is too large.", 413);
-    }
-    chunks.push(value);
-  }
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
-  } catch {
-    throw new GameError("Invalid request.", 400);
-  }
-}
 async function handle(request: NextRequest, mutation: boolean) {
   try {
     const origin = request.headers.get("origin");
@@ -49,38 +23,59 @@ async function handle(request: NextRequest, mutation: boolean) {
       .origin;
     if (mutation && origin && origin !== publicOrigin)
       throw new GameError("Origin mismatch.", 403);
-    const raw = request.cookies.get("cast_session")?.value;
-    if (mutation && !raw)
-      throw new GameError("Reload the lobby to restore your session.", 401);
     await prepareCurrent();
-    const user = await identity(raw, !mutation);
-    if (!user)
-      throw new GameError("Reload the lobby to restore your session.", 401);
+    const user = await requestPlayer(request, !mutation);
+    const params = request.nextUrl.searchParams;
+    const practiceDay = params.get("practice") ?? undefined;
+    if (
+      practiceDay !== undefined &&
+      !z.iso.date().safeParse(practiceDay).success
+    )
+      throw new GameError("Invalid archive date.", 400);
+    const page = Number(params.get("page") ?? 1);
+    if (!Number.isSafeInteger(page) || page < 1 || page > 1000000)
+      throw new GameError("Invalid page.", 400);
     if (mutation) {
       const db = await database();
+      const table = user.guest
+        ? sql`command_limits`
+        : sql`account_command_limits`;
+      const column = user.guest ? sql`session_id` : sql`user_id`;
       const [limit] = await rows<{ attempts: number }>(
         db,
-        sql`INSERT INTO command_limits VALUES(${user.sessionId},now(),1)
-        ON CONFLICT(session_id) DO UPDATE SET attempts=CASE WHEN command_limits.window_start<now()-interval '1 minute' THEN 1 ELSE command_limits.attempts+1 END,
-        window_start=CASE WHEN command_limits.window_start<now()-interval '1 minute' THEN now() ELSE command_limits.window_start END RETURNING attempts`,
+        sql`INSERT INTO ${table} VALUES(${user.guest?.sessionId ?? user.id},now(),1)
+        ON CONFLICT(${column}) DO UPDATE SET attempts=CASE WHEN ${table}.window_start<now()-interval '1 minute' THEN 1 ELSE ${table}.attempts+1 END,
+        window_start=CASE WHEN ${table}.window_start<now()-interval '1 minute' THEN now() ELSE ${table}.window_start END RETURNING attempts`,
       );
       if (limit.attempts > 90)
         throw new GameError("Please wait a minute before trying again.", 429);
-      const parsed = Command.safeParse(await readCommand(request));
+      const parsed = Command.safeParse(await readJSON(request));
       if (!parsed.success)
         throw new GameError("Check your answer and try again.", 400);
-      await perform(user.id, parsed.data);
+      if (practiceDay && practiceDay !== parsed.data.day)
+        throw new GameError("Practice date mismatch.", 400);
+      await perform(user.id, parsed.data, undefined, Boolean(practiceDay));
     }
     const response = NextResponse.json(
-      await loadState(
-        user.id,
-        user.name,
-        request.nextUrl.searchParams.get("period") ?? "daily",
-      ),
+      {
+        ...(await loadState(
+          user.id,
+          user.name,
+          params.get("period") ?? "daily",
+          undefined,
+          { practiceDay, page, view: params.get("view") ?? "" },
+        )),
+        account: user.account
+          ? { email: user.account.user.email, publishName: user.publish_name }
+          : null,
+        googleEnabled: googleEnabled(),
+      },
       { headers },
     );
-    if (user.setCookie)
-      response.cookies.set("cast_session", user.cookie, {
+    if (user.account && request.cookies.has("cast_session"))
+      response.cookies.delete("cast_session");
+    if (user.guest?.setCookie)
+      response.cookies.set("cast_session", user.guest.cookie, {
         httpOnly: true,
         sameSite: "lax",
         secure,
