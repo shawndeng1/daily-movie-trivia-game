@@ -5,8 +5,9 @@ import { database, rows, migrate } from "../src/server/db";
 import { prepareDay, type Snapshot } from "../src/server/challenges";
 import { importFilm } from "../src/server/catalog";
 import { isoDay, dayOffset, freezeScores } from "../src/server/rules";
-import { loadState, perform } from "../src/server/game";
+import { loadState, perform, submissionTime } from "../src/server/game";
 import { isolatedDatabase } from "./test-database";
+import { settlementMs } from "../src/lib/contracts";
 import { identity } from "../src/server/identity";
 isolatedDatabase();
 const day = isoDay(),
@@ -91,7 +92,7 @@ it("runs one complete official game, enforces the deadline and freezes scoring a
       await expect(
         perform(id, { action: "timeout", day, round }, now + 1),
       ).rejects.toThrow();
-      now += 25000;
+      now += 25000 + settlementMs;
       await perform(
         id,
         { action: "answer", day, round, answer: "Any name" },
@@ -150,8 +151,8 @@ it("serializes concurrent starts and records one timeout across simultaneous res
   const deadline = (await loadState(player, "Resume", undefined, start)).game!
     .deadline;
   const both = await Promise.all([
-    loadState(player, "Resume", undefined, deadline),
-    loadState(player, "Resume", undefined, deadline),
+    loadState(player, "Resume", undefined, deadline + settlementMs),
+    loadState(player, "Resume", undefined, deadline + settlementMs),
   ]);
   expect(both.map((s) => s.game?.reveal?.outcome)).toEqual([
     "timeout",
@@ -202,3 +203,117 @@ it("trains the next edition from earlier correct picks and keeps skips out of ac
   expect(updated.snapshot.cast[0].points).toBeLessThan(actor.points);
   expect((await read(past))[0]).toEqual(first);
 });
+
+it("uses complete server-observed input at the exclusive deadline, even when processing is queued", () => {
+  const deadline = start + 25000;
+  for (const delay of [0, 1, 400, settlementMs - 2]) {
+    expect(
+      submissionTime(deadline - 1 + delay, delay, deadline, "answer"),
+    ).toBe(deadline - 1);
+    for (const late of [0, 1]) {
+      expect(() =>
+        submissionTime(deadline + late + delay, delay, deadline, "answer"),
+      ).toThrow("Time is up");
+    }
+  }
+  expect(
+    submissionTime(
+      deadline + settlementMs,
+      settlementMs + 1,
+      deadline,
+      "answer",
+    ),
+  ).toBe(deadline);
+  expect(() => submissionTime(start + 15, 16, deadline, "answer")).toThrow(
+    "had not started",
+  );
+});
+
+it("settles an on-time answer across UTC rollover without reopening the old edition", async () => {
+  const db = await database();
+  const { id: player } = (await identity())!;
+  const [question] = await rows<{ name: string }>(
+    db,
+    sql`SELECT snapshot->'cast'->0->>'name' AS name FROM challenge_questions WHERE day=${day} AND round=1`,
+  );
+  const midnight = Date.parse(dayOffset(day, 1));
+  const answer = {
+    action: "answer",
+    round: 1,
+    day,
+    answer: question.name,
+  } as const;
+  await perform(player, { action: "start", day }, midnight - 10000);
+  await expect(perform(player, answer, midnight + 1)).rejects.toThrow(
+    "new daily",
+  );
+  await expect(
+    perform(
+      player,
+      answer,
+      midnight + settlementMs,
+      false,
+      performance.now() - 2 * settlementMs,
+    ),
+  ).rejects.toThrow("new daily");
+  await perform(player, answer, midnight + 100, false, performance.now() - 300);
+  const outcomes = await rows(
+    db,
+    sql`SELECT s.outcome FROM game_sessions g JOIN player_submissions s ON s.game_id=g.id WHERE g.user_id=${player}`,
+  );
+  expect(outcomes).toEqual([{ outcome: "correct" }]);
+  await expect(
+    perform(player, { action: "next", day, round: 1 }, midnight + 101),
+  ).rejects.toThrow("new daily");
+});
+
+it.runIf(process.env.TEST_DATABASE_URL)(
+  "accepts a complete HTTP command held behind a database lock and rejects a forged arrival",
+  async () => {
+    const { POST, GET } = await import("../src/app/api/game/route");
+    const { NextRequest } = await import("next/server");
+    const { setTimeout: delay } = await import("node:timers/promises");
+    const db = await database(),
+      guest = (await identity())!;
+    const request = (body?: object) =>
+      new NextRequest("http://localhost:3000/api/game?view=Daily%20challenge", {
+        method: body ? "POST" : "GET",
+        headers: {
+          "content-type": "application/json",
+          cookie: "cast_session=" + guest.cookie,
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    await GET(request());
+    await POST(request({ action: "start", day }));
+    const [q] = await rows<{ name: string }>(
+      db,
+      sql`SELECT snapshot->'cast'->0->>'name' AS name FROM challenge_questions WHERE day=${day} AND round=1`,
+    );
+    const command = { action: "answer", round: 1, day, answer: q.name };
+    // Keep the handler waiting on the user lock until after the exclusive deadline.
+    let response: Promise<Response> | undefined;
+    await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT id FROM users WHERE id=${guest.id} FOR UPDATE`,
+      );
+      await tx.execute(
+        sql`UPDATE game_sessions SET deadline=clock_timestamp()+interval '400 milliseconds' WHERE user_id=${guest.id}`,
+      );
+      response = POST(request(command));
+      await delay(650);
+    });
+    expect((await (await response!).json()).game.reveal.outcome).toBe(
+      "correct",
+    );
+    expect((await POST(request(command))).status).toBe(409);
+    await POST(request({ action: "next", day, round: 1 }));
+    await db.execute(
+      sql`UPDATE game_sessions SET deadline=clock_timestamp()-interval '2 seconds' WHERE user_id=${guest.id}`,
+    );
+    const late = await POST(
+      request({ ...command, round: 2, received: 0, now: 0, submittedAt: 0 }),
+    );
+    expect((await late.json()).game.reveal.outcome).toBe("timeout");
+  },
+);

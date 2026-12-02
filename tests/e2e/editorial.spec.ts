@@ -75,3 +75,21 @@ test("public launch pages, health and privacy boundaries work on a narrow screen
   expect((await page.request.get("/api/admin")).status()).toBe(401);
   expect((await page.goto("/missing-page"))?.status()).toBe(404);
 });
+
+test("private staging emits crawler exclusions", async ({ request }) => {
+  test.skip(
+    process.env.PRIVATE_STAGING !== "1",
+    "Staging build and runtime only",
+  );
+  for (const path of ["/", "/api/health", "/art/camera.webp"]) {
+    expect((await request.get(path)).headers()["x-robots-tag"]).toContain(
+      "noindex",
+    );
+  }
+  expect(await (await request.get("/robots.txt")).text()).toContain(
+    "Disallow: /",
+  );
+  expect(await (await request.get("/sitemap.xml")).text()).not.toContain(
+    "<loc>",
+  );
+});

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { after } from "next/server";
 
-type Message = { to: string; subject: string; text: string };
+type Message = { to: string; subject: string; text: string; html?: string };
 
 export async function deliver(message: Message, origin: string) {
   const provider = process.env.MAIL_PROVIDER ?? "local";
@@ -40,13 +40,31 @@ export async function deliver(message: Message, origin: string) {
   if (!result.ok) throw new Error("Mail delivery failed");
 }
 
+function escapeHtml(text: string) {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
 export async function accountMail(to: string, subject: string, url: string) {
+  const isReset = subject.startsWith("Reset");
   const send = async () => {
     try {
       await deliver(
         {
           to,
           subject,
+          html: `<!doctype html>
+<html lang="en">
+<head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="font:16px/1.5 Arial,sans-serif;color:#27221e;padding:20px;max-width:520px;margin:auto">
+  <p>Cast Call · Daily movie trivia</p>
+  <h1 style="font-size:24px">${escapeHtml(subject)}</h1>
+  <p><a style="display:inline-block;padding:12px 18px;background:#762d21;color:white" href="${escapeHtml(url)}">${isReset ? "Reset password" : "Verify email"}</a></p>
+  <p>This link expires in ${isReset ? "15 minutes" : "one hour"}. If you didn’t request it, you can ignore this email.</p>
+</body>
+</html>`,
           text:
             subject +
             "\n\n" +

@@ -1,7 +1,8 @@
 import { publicationCandidates } from "../src/server/challenges";
 import { catalogCount } from "../src/server/catalog-sync";
 import { isoDay } from "../src/server/rules";
-import { database, migrate } from "../src/server/db";
+import { sql } from "drizzle-orm";
+import { database, migrate, rows } from "../src/server/db";
 import { seedCatalog } from "../src/server/catalog";
 import { runJob } from "../src/server/operations";
 
@@ -22,9 +23,35 @@ try {
           films!.length,
         ]),
       );
+    const forecast = process.argv.includes("--forecast")
+      ? await rows<{
+          day: string;
+          round: number;
+          movie_id: number;
+          title: string;
+        }>(
+          await database(),
+          sql`WITH lineup AS (
+        SELECT day,round,movie_id,snapshot->'film'->>'title' AS title FROM challenge_questions
+        UNION ALL SELECT d.day,i::int,(r->'film'->>'id')::int,r->'film'->>'title' FROM edition_drafts d
+          CROSS JOIN LATERAL jsonb_array_elements(d.scheduled) WITH ORDINALITY AS rounds(r,i)
+      ) SELECT day::text,round,movie_id,title FROM lineup WHERE day BETWEEN ${isoDay()}::date AND ${isoDay()}::date+30 ORDER BY day,round`,
+        )
+      : undefined;
+    const candidates = new Map(movies.map((f) => [f.id, f]));
     console.log(
       JSON.stringify(
         {
+          forecast: forecast?.map((slot) => {
+            const movie = candidates.get(slot.movie_id);
+            return {
+              ...slot,
+              predicted: movie?.success ?? null,
+              year: movie?.year,
+              country: movie?.country,
+              genres: movie?.genres,
+            };
+          }),
           eligible: movies.length,
           providerReviewed: await catalogCount(),
           genres: distribution(movies.flatMap((f) => f.genres)),

@@ -13,7 +13,7 @@ export const GET = observe("health", async (request) => {
   const db = await database();
   const ready = await rows(
     db,
-    sql`SELECT 1 FROM schema_migrations WHERE name='007_frozen_evidence.sql'`,
+    sql`SELECT 1 FROM schema_migrations WHERE name='008_private_beta.sql'`,
   );
   if (!ready.length || !deep)
     return Response.json(

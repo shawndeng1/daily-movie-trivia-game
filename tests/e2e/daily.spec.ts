@@ -13,8 +13,19 @@ test("play seven films, resume a round, share spoiler-free results and browse re
   await page.getByRole("button", { name: "Resume challenge" }).click();
   await expect(page.locator(".round-info h1")).toHaveText(title);
   await page.getByLabel("Name a credited cast member").fill(movie.cast[0].name);
+  // Lose the response after the server commits. Reconciliation must reveal
+  // that exact answer and the next round must still be playable.
+  await page.route(
+    "**/api/game?**",
+    async (route) => {
+      await route.fetch();
+      await route.abort("connectionreset");
+    },
+    { times: 1 },
+  );
   await page.getByRole("button", { name: "Submit answer" }).click();
   await expect(page.getByText("Correct answer", { exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
   for (let round = 2; round <= 7; round++) {
     await page.getByRole("button", { name: "Next movie" }).click();
     if (round === 2) {

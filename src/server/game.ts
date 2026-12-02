@@ -5,6 +5,7 @@ import { database, rows, type Executor } from "./db";
 import { dayOffset, edition, isoDay, matchActor } from "./rules";
 import { playerRecords, type RecordOptions } from "./records";
 import type { Snapshot } from "./challenges";
+import { settlementMs } from "../lib/contracts";
 import type {
   Game,
   Outcome,
@@ -117,11 +118,26 @@ async function lockPlayer(db: Executor, user: string) {
   )
     throw new GameError("Your session changed. Reload the lobby.", 401);
 }
+export function submissionTime(
+  now: number,
+  elapsed: number,
+  deadline: number,
+  action: "answer" | "skip" | "timeout",
+) {
+  const arrival = action === "timeout" ? now : now - elapsed;
+  if (arrival < deadline - 25000)
+    throw new GameError("This round had not started.");
+  const eligibleTime = Math.max(arrival, now - settlementMs);
+  if (eligibleTime >= deadline && now < deadline + settlementMs)
+    throw new GameError("Time is up. Checking for a submitted answer.");
+  return eligibleTime;
+}
 export async function perform(
   user: string,
   cmd: Command,
   at?: number,
   practice = false,
+  received?: number,
 ) {
   const db = await database();
   await db.transaction(async (tx) => {
@@ -129,6 +145,12 @@ export async function perform(
     const mode = practice ? "practice" : "official";
     const g =
       cmd.action === "start" ? null : await getSession(tx, user, cmd.day, mode);
+    // Sample monotonic elapsed time before requesting the database clock.
+    // DB response transit can never earn a player additional time.
+    const elapsed =
+      received === undefined
+        ? 0
+        : Math.max(0, Math.floor(performance.now() - received));
     const now = at ?? (await databaseTime(tx));
     const day = isoDay(new Date(now));
     if (
@@ -142,10 +164,15 @@ export async function perform(
         ).length)
     )
       throw new GameError("Choose a published past challenge.", 400);
-    if (!practice && day !== cmd.day)
-      throw new GameError(
-        "A new daily challenge is available. Return to the lobby.",
-      );
+    if (!practice && day !== cmd.day) {
+      const timelyAtRollover =
+        (cmd.action === "answer" || cmd.action === "skip") &&
+        isoDay(new Date(now - Math.min(elapsed, settlementMs))) === cmd.day;
+      if (!timelyAtRollover)
+        throw new GameError(
+          "A new daily challenge is available. Return to the lobby.",
+        );
+    }
     if (cmd.action === "start") {
       await tx.execute(sql`INSERT INTO game_sessions(id,user_id,day,round,phase,deadline,mode,started_at)
         VALUES(${randomUUID()},${user},${cmd.day},1,'play',${new Date(now + 25000).toISOString()},${mode},${new Date(now).toISOString()}) ON CONFLICT(user_id,day,mode) WHERE NOT superseded DO NOTHING`);
@@ -162,12 +189,14 @@ export async function perform(
     }
     if (g.phase !== "play")
       throw new GameError("Your answer is already recorded.");
+    const deadline = new Date(g.deadline).getTime();
+    const eligibleTime = submissionTime(now, elapsed, deadline, cmd.action);
     await resolveRound(
       tx,
       g,
       cmd.action,
       cmd.action === "answer" ? cmd.answer : "",
-      now,
+      eligibleTime,
       practice,
     );
   });
@@ -222,7 +251,10 @@ export async function gameView(
 ): Promise<Game | null> {
   const g = await getSession(db, user, day, practice ? "practice" : "official");
   if (!g) return null;
-  if (g.phase === "play" && now >= new Date(g.deadline).getTime()) {
+  if (
+    g.phase === "play" &&
+    now >= new Date(g.deadline).getTime() + settlementMs
+  ) {
     await resolveRound(db, g, "timeout", "", now, practice);
     g.phase = "reveal";
   }
@@ -245,9 +277,9 @@ export async function gameView(
     db,
     sql`SELECT s.round,s.actor_id,s.outcome,s.points,q.snapshot,
       coalesce(d.count,0) AS picks,
-      (SELECT count(*)::int FROM official_submissions p WHERE p.day=s.day AND p.round=s.round) AS attempts,
-      (SELECT a.actor_id FROM answer_distributions a WHERE a.day=s.day AND a.round=s.round AND a.count>0
-       ORDER BY a.count DESC,a.actor_id LIMIT 1) AS common_actor
+      CASE WHEN s.actor_id IS NOT NULL THEN (SELECT count(*)::int FROM official_submissions p WHERE p.day=s.day AND p.round=s.round) ELSE 0 END AS attempts,
+      CASE WHEN ${completed} THEN (SELECT a.actor_id FROM answer_distributions a WHERE a.day=s.day AND a.round=s.round AND a.count>0
+       ORDER BY a.count DESC,a.actor_id LIMIT 1) END AS common_actor
       FROM player_submissions s JOIN challenge_questions q USING(day,round)
       LEFT JOIN answer_distributions d USING(day,round,actor_id)
       WHERE s.game_id=${g.id} AND (${completed} OR s.round=${g.round}) ORDER BY s.round`,
@@ -296,9 +328,10 @@ export async function loadState(
   options: RecordOptions = {},
 ): Promise<State> {
   const db = await database();
-  const { game, day } = await db.transaction(async (tx) => {
+  const { game, day, clock, observed } = await db.transaction(async (tx) => {
     await lockPlayer(tx, user);
     const now = at ?? (await databaseTime(tx));
+    const observed = performance.now();
     const day = isoDay(new Date(now));
     if (options.practiceDay && options.practiceDay >= day)
       throw new GameError("Choose a past challenge.", 400);
@@ -311,15 +344,18 @@ export async function loadState(
         Boolean(options.practiceDay),
       ),
       day,
+      clock: now,
+      observed,
     };
   });
+  const records = await playerRecords(db, user, day, period, options);
   return {
     day,
     number: edition(options.practiceDay ?? day),
-    now: at ?? (await databaseTime(db)),
+    now: at ?? clock + Math.floor(performance.now() - observed),
     next: Date.parse(dayOffset(day, 1)),
     name,
     game,
-    ...(await playerRecords(db, user, day, period, options)),
+    ...records,
   };
 }

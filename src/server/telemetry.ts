@@ -37,6 +37,7 @@ export function observe<T extends Request>(
         /* The structured event remains available during database outages. */
       }
     }
+    response.headers.set("Server-Timing", "app;dur=" + event.ms);
     response.headers.set("X-Request-ID", id);
     response.headers.set("Cache-Control", "private, no-store");
     return response;

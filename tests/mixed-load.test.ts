@@ -1,4 +1,5 @@
 import { randomUUID, createHmac } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "pg";
 import { startLoadServer } from "./load-server";
 import { NextRequest } from "next/server";
@@ -8,9 +9,69 @@ import { hashPassword } from "better-auth/crypto";
 import { isolatedDatabase } from "./test-database";
 import { database, rows } from "../src/server/db";
 import { prepareCurrent } from "../src/server/challenges";
-import { isoDay } from "../src/server/rules";
+import { playerRecords } from "../src/server/records";
+import type { Executor } from "../src/server/db";
+import type { Snapshot } from "../src/server/challenges";
+import { isoDay, matchActor, freezeScores } from "../src/server/rules";
 import { GET, POST } from "../src/app/api/game/route";
 import { POST as login } from "../src/app/api/auth/[...path]/route";
+
+function guestCookie(id: string) {
+  return (
+    "cast_session=" +
+    id +
+    "." +
+    createHmac("sha256", process.env.SESSION_SECRET!)
+      .update(id)
+      .digest("base64url")
+  );
+}
+
+// Separate opt-in diagnostic so the extra commands do not change the benchmark mix.
+async function deadlineProbes(
+  db: Executor,
+  origin: string,
+  day: string,
+  answer: string,
+  guests: { id: string; user_id: string }[],
+) {
+  const offsets = [-75, 0, 75];
+  const deadline = Date.now() + 1300;
+  for (const g of guests) {
+    await db.execute(sql`INSERT INTO game_sessions(id,user_id,day,round,phase,deadline)
+      VALUES(${randomUUID()},${g.user_id},${day},1,'play',${new Date(deadline).toISOString()})`);
+  }
+  return {
+    run: () =>
+      Promise.all(
+        guests.map(async (g, i) => {
+          await delay(Math.max(0, deadline + offsets[i] - Date.now()));
+          const sentOffset = Date.now() - deadline;
+          const path = origin + "/api/game?view=Daily%20challenge";
+          const headers = {
+            cookie: guestCookie(g.id),
+            origin,
+            "content-type": "application/json",
+          };
+          const response = await fetch(path, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ action: "answer", round: 1, day, answer }),
+          });
+          const initial = await response.json();
+          await delay(Math.max(0, deadline + 1550 - Date.now()));
+          const final = await (await fetch(path, { headers })).json();
+          return {
+            intendedOffset: offsets[i],
+            sentOffset,
+            status: response.status,
+            initial: initial.game?.reveal?.outcome,
+            final: final.game?.reveal?.outcome,
+          };
+        }),
+      ),
+  };
+}
 
 isolatedDatabase();
 it.runIf(process.env.MIXED_LOAD_TEST === "1")(
@@ -55,7 +116,7 @@ it.runIf(process.env.MIXED_LOAD_TEST === "1")(
     await db.execute(sql`ANALYZE`);
     const guests = await rows<{ id: string; user_id: string }>(
       db,
-      sql`SELECT id,user_id FROM anonymous_sessions ORDER BY id LIMIT 1600`,
+      sql`SELECT id,user_id FROM anonymous_sessions ORDER BY id LIMIT 2000`,
     );
     const password = "fixture-only load test passphrase",
       hash = await hashPassword(password);
@@ -63,7 +124,9 @@ it.runIf(process.env.MIXED_LOAD_TEST === "1")(
       db,
       sql`SELECT snapshot->'cast'->0->>'name' AS name FROM challenge_questions WHERE day=${day} AND round=1`,
     );
-    if (http) onTestFinished(await startLoadServer(origin));
+    const server = http ? await startLoadServer(origin) : undefined;
+    if (server) onTestFinished(server.close);
+    const distributed = process.env.MIXED_TRAFFIC === "distributed";
     const monitor = process.env.DATABASE_URL
       ? new Client({
           connectionString: process.env.DATABASE_URL,
@@ -75,10 +138,10 @@ it.runIf(process.env.MIXED_LOAD_TEST === "1")(
       onTestFinished(() => monitor.end());
     }
     let offset = 0;
-    for (const concurrency of [100, 500, 1000]) {
+    for (const concurrency of [10, 50, 100, 250, 500, 1000]) {
       const cohort = guests.slice(offset, offset + concurrency);
       offset += concurrency;
-      // Prepare accounts and seventh-round players outside the measured interval.
+      // Prepare accounts and late-round players outside the measured interval.
       for (const [i, g] of cohort.entries()) {
         if (i % 20 === 0) {
           await db.execute(
@@ -90,14 +153,30 @@ it.runIf(process.env.MIXED_LOAD_TEST === "1")(
         }
         if (i % 10 === 1) {
           const game = randomUUID();
+          const round = i % 20 === 1 ? 6 : 7;
           await db.execute(
-            sql`INSERT INTO game_sessions(id,user_id,day,round,phase,deadline) VALUES(${game},${g.user_id},${day},7,'play',clock_timestamp()+interval '25 seconds')`,
+            sql`INSERT INTO game_sessions(id,user_id,day,round,phase,deadline) VALUES(${game},${g.user_id},${day},${round},'play',clock_timestamp()+interval '25 seconds')`,
           );
           await db.execute(
-            sql`INSERT INTO player_submissions(game_id,day,round,outcome,points) SELECT ${game},${day},i,'skip',0 FROM generate_series(1,6) i`,
+            sql`INSERT INTO player_submissions(game_id,day,round,outcome,points) SELECT ${game},${day},i,'skip',0 FROM generate_series(1,${round - 1}::int) i`,
           );
         }
       }
+      const probes =
+        http &&
+        process.env.MIXED_DEADLINES === "1" &&
+        [10, 1000].includes(concurrency)
+          ? await deadlineProbes(
+              db,
+              origin,
+              day,
+              film.name,
+              guests.slice(
+                concurrency === 10 ? 1910 : 1913,
+                concurrency === 10 ? 1913 : 1916,
+              ),
+            )
+          : null;
       const times: number[] = [],
         byRoute: Record<string, number[]> = {},
         failures: Record<string, number> = {};
@@ -122,17 +201,14 @@ it.runIf(process.env.MIXED_LOAD_TEST === "1")(
             });
         peak = Math.max(peak, process.memoryUsage.rss());
       }, 50);
+      await server?.profile("start");
       const cpu = process.cpuUsage(),
         start = performance.now();
+      const probeResults = probes?.run();
       await Promise.all(
         cohort.map(async (g, i) => {
-          let cookie =
-            "cast_session=" +
-            g.id +
-            "." +
-            createHmac("sha256", process.env.SESSION_SECRET!)
-              .update(g.id)
-              .digest("base64url");
+          if (distributed) await delay((12000 * i) / concurrency);
+          let cookie = guestCookie(g.id);
           async function call(path: string, body?: object) {
             const t = performance.now();
             const req = new NextRequest(origin + path, {
@@ -152,7 +228,7 @@ it.runIf(process.env.MIXED_LOAD_TEST === "1")(
                 : body
                   ? await POST(req)
                   : await GET(req);
-            await res.json();
+            const data = await res.json();
             requests++;
             const elapsed = performance.now() - t;
             times.push(elapsed);
@@ -165,6 +241,20 @@ it.runIf(process.env.MIXED_LOAD_TEST === "1")(
             if (!res.ok) throw new Error(String(res.status));
             for (const c of res.headers.getSetCookie())
               cookie += "; " + c.split(";")[0];
+            if (
+              body &&
+              "action" in body &&
+              body.action === "answer" &&
+              data.game?.reveal?.outcome !== "correct"
+            )
+              throw new Error("Expected correct answer");
+            if (
+              distributed &&
+              body &&
+              "action" in body &&
+              ["start", "skip"].includes(String(body.action))
+            )
+              await delay(500 + ((i * 7919) % 3500));
           }
           const game = "/api/game?view=Daily%20challenge";
           try {
@@ -175,8 +265,16 @@ it.runIf(process.env.MIXED_LOAD_TEST === "1")(
               });
               await call(game);
             } else if (i % 10 === 1) {
-              await call(game, { action: "skip", day, round: 7 });
-              await call(game, { action: "next", day, round: 7 });
+              await call(game, {
+                action: "skip",
+                day,
+                round: i % 20 === 1 ? 6 : 7,
+              });
+              await call(game, {
+                action: "next",
+                day,
+                round: i % 20 === 1 ? 6 : 7,
+              });
             } else if (i % 10 < 5) {
               await call(game, { action: "start", day });
               await call(game, {
@@ -195,6 +293,7 @@ it.runIf(process.env.MIXED_LOAD_TEST === "1")(
           }
         }),
       );
+      const app = await server?.profile("stop");
       clearInterval(sample);
       await polling;
       const ms = performance.now() - start,
@@ -205,6 +304,16 @@ it.runIf(process.env.MIXED_LOAD_TEST === "1")(
       console.info(
         "MIXED",
         JSON.stringify({
+          traffic: distributed ? "distributed" : "burst",
+          app,
+          routeP95: Object.fromEntries(
+            Object.entries(byRoute).map(([k, v]) => [
+              k,
+              Math.round(
+                v.sort((a, b) => a - b)[Math.ceil(v.length * 0.95) - 1],
+              ),
+            ]),
+          ),
           transport: http ? "loopback-http" : "in-process",
           lockSamples,
           peakLockWaiters,
@@ -220,20 +329,77 @@ it.runIf(process.env.MIXED_LOAD_TEST === "1")(
           cpuSeconds: +((usage.user + usage.system) / 1e6).toFixed(2),
         }),
       );
-      console.info(
-        "Route p95 ms",
-        Object.fromEntries(
-          Object.entries(byRoute).map(([label, samples]) => [
+      if (probeResults) {
+        const results = await probeResults;
+        console.info("BOUNDARY", concurrency, JSON.stringify(results));
+        for (const r of results) {
+          expect([200, 409]).toContain(r.status);
+          expect(["timeout", "correct"]).toContain(r.final);
+          if (r.sentOffset >= 0) expect(r.final).toBe("timeout");
+        }
+      }
+      expect(failures).toEqual({});
+    }
+    if (monitor && process.env.MIXED_PLANS === "1") {
+      // Replay the actual read statements after the timed waves. Print plan
+      // nodes and buffer counts only. Never log query parameters or identities.
+      let label = "";
+      const plans: Executor = {
+        async execute(statement) {
+          const [plan] = await rows<{
+            "QUERY PLAN": { Plan: object; "Execution Time": number }[];
+          }>(db, sql`EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) ${statement}`);
+          const planText = JSON.stringify(plan["QUERY PLAN"][0].Plan);
+          console.info(
+            "PLAN",
             label,
-            Math.round(
-              samples.sort((a, b) => a - b)[
-                Math.ceil(samples.length * 0.95) - 1
-              ],
-            ),
-          ]),
+            plan["QUERY PLAN"][0]["Execution Time"],
+            [...planText.matchAll(/"Node Type":"([^"]+)"/g)]
+              .map((m) => m[1])
+              .join("/"),
+            [...planText.matchAll(/"Index Name":"([^"]+)"/g)]
+              .map((m) => m[1])
+              .join(","),
+          );
+          return db.execute(statement);
+        },
+      };
+      for (const view of ["Statistics", "Leaderboard", "Archive"]) {
+        label = view;
+        await playerRecords(plans, guests[1].user_id, day, "all", {
+          page: 1,
+          view,
+        });
+      }
+      label = "guest grant";
+      await plans.execute(
+        sql`SELECT u.id FROM anonymous_sessions s JOIN users u ON u.id=s.user_id WHERE s.id=${guests[0].id} AND s.expires_at>clock_timestamp()`,
+      );
+      label = "auth session";
+      await plans.execute(
+        sql`SELECT "userId" FROM auth_session WHERE token=(SELECT token FROM auth_session LIMIT 1) AND "expiresAt">clock_timestamp()`,
+      );
+      const snapshots = await rows<{ snapshot: Snapshot }>(
+        db,
+        sql`SELECT snapshot FROM challenge_questions WHERE day=${day}`,
+      );
+      const match: number[] = [],
+        scoring: number[] = [];
+      for (let i = 0; i < 1400; i++) {
+        const cast = snapshots[i % 7].snapshot.cast;
+        const start = performance.now();
+        matchActor(cast[0].name, cast);
+        match.push(performance.now() - start);
+        const scoreStart = performance.now();
+        freezeScores(cast, {});
+        scoring.push(performance.now() - scoreStart);
+      }
+      console.info(
+        "JS p95 ms match/freeze",
+        ...[match, scoring].map((v) =>
+          v.sort((a, b) => a - b)[Math.ceil(v.length * 0.95) - 1].toFixed(3),
         ),
       );
-      expect(failures).toEqual({});
     }
   },
   900000,

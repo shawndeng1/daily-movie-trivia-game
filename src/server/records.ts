@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
-import type { RankEntry, RecordEntry, State } from "../lib/contracts";
+import type { RecordEntry, State } from "../lib/contracts";
+import { leaderboardPage } from "./standings";
 import { rows, type Executor } from "./db";
 import { dayOffset, edition } from "./rules";
 
@@ -50,20 +51,10 @@ export async function playerRecords(
           ? dayOffset(day, -((new Date(day).getUTCDay() + 6) % 7))
           : day;
   const boardOffset = options.view === "Leaderboard" ? offset : 0;
-  const entries =
+  const board =
     options.view && options.view !== "Leaderboard"
-      ? []
-      : await rows<RankEntry & { pos: number }>(
-          db,
-          sql`
-    WITH scores AS (SELECT user_id,sum(ranked_total)::float8 AS total FROM ranked_games
-      WHERE finished_at IS NOT NULL AND day BETWEEN ${from} AND ${day} GROUP BY user_id),
-    ranked AS (SELECT user_id,total,rank() OVER(ORDER BY total DESC)::int AS rank,
-      row_number() OVER(ORDER BY total DESC,user_id)::int AS pos FROM scores)
-    SELECT CASE WHEN u.publish_name THEN u.display_name ELSE coalesce(u.public_alias,'Viewer') END AS name,
-      total,rank,pos,(u.id=${user}) AS mine FROM ranked JOIN users u ON u.id=user_id
-      WHERE pos BETWEEN ${boardOffset + 1} AND ${boardOffset + pageSize + 1} OR u.id=${user} ORDER BY pos`,
-        );
+      ? { leaders: [], personalRank: null, more: false }
+      : await leaderboardPage(db, user, from, day, boardOffset, pageSize);
   const archive =
     options.view && options.view !== "Archive"
       ? []
@@ -79,17 +70,15 @@ export async function playerRecords(
     summary,
     streak: summary.streak,
     history: history.slice(0, pageSize),
-    leaders: entries.filter(
-      (e) => e.pos > boardOffset && e.pos <= boardOffset + pageSize,
-    ),
-    personalRank: entries.find((e) => e.mine) ?? null,
+    leaders: board.leaders,
+    personalRank: board.personalRank,
     archive: archive
       .slice(0, pageSize)
       .map((a) => ({ ...a, number: edition(a.day) })),
     more: {
       archive: archive.length > pageSize,
       history: history.length > pageSize,
-      leaders: entries.some((e) => e.pos === boardOffset + pageSize + 1),
+      leaders: board.more,
     },
     ...(options.view === "Statistics"
       ? { statistics: await statistics(db, user) }

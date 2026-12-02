@@ -23,6 +23,12 @@ export default function Privacy() {
         delete your account. Backup copies expire on the operator’s rotation.
       </p>
       <p>
+        With private beta participants’ permission, we use their official game
+        records to measure completion, difficulty and return visits. We record
+        one marker per completed edition when sharing or clipboard copying
+        succeeds. Contact the operator to leave the study.
+      </p>
+      <p>
         Editors can review submitted disputes and record ranking decisions.
         Include only information needed to identify the credit.
       </p>

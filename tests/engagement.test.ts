@@ -98,12 +98,12 @@ it("links concurrent devices once, keeps the earlier active deadline, and consum
   ).rejects.toThrow();
   const attempts = await Promise.allSettled(
     [1, 2].map(() =>
-      perform(user, { action: "skip", round: 1, day: today }, now + 25000),
+      perform(user, { action: "skip", round: 1, day: today }, now + 26500),
     ),
   );
   expect(attempts.filter((r) => r.status === "fulfilled")).toHaveLength(1);
   expect(
-    (await loadState(user, "Viewer", undefined, now + 25001)).game?.reveal
+    (await loadState(user, "Viewer", undefined, now + 26501)).game?.reveal
       ?.outcome,
   ).toBe("timeout");
 });
@@ -243,6 +243,16 @@ it("paginates tied standings deterministically, including the viewer outside the
   });
   expect(first.leaders.some((l) => l.mine)).toBe(false);
   expect(next.leaders.some((l) => l.mine)).toBe(true);
+  const { leaderboardPage } = await import("../src/server/standings");
+  const batched = await Promise.all(
+    players.map((id) => leaderboardPage(db, id, today, today, 0, 20)),
+  );
+  expect(batched.at(-1)?.leaders).toEqual(first.leaders);
+  expect(batched.at(-1)?.leaders.some((row) => row.mine)).toBe(false);
+  expect(batched.some((page) => page.leaders.some((row) => row.mine))).toBe(
+    true,
+  );
+  expect(batched.every((page) => page.personalRank?.mine)).toBe(true);
 });
 it("scopes deletion to a recently authenticated owner and removes their games and sessions", async () => {
   const account = await owner(),
@@ -314,4 +324,103 @@ it("aggregates by UTC day, Monday week, calendar month and lifetime with the sam
     });
     expect(state.personalRank).toMatchObject({ total, rank: 1 });
   }
+});
+
+it("reports only enrolled canonical beta games, moves consent with the player and deduplicates sharing", async () => {
+  const db = await database();
+  const source = await guest(),
+    outside = await guest(),
+    account = await owner();
+  await db.execute(
+    sql`INSERT INTO beta_participants VALUES(${source.id},${today})`,
+  );
+  await finish(source.id, today, true);
+  await finish(source.id, past, false, true);
+  await finish(outside.id, today, false);
+  const { POST } = await import("../src/app/api/game/route");
+  const { NextRequest } = await import("next/server");
+  const mark = (cookie: string) =>
+    POST(
+      new NextRequest("http://localhost:3000/api/game", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: "cast_session=" + cookie,
+        },
+        body: JSON.stringify({ action: "shared", day: today }),
+      }),
+    );
+  for (const cookie of [outside.cookie, source.cookie, source.cookie])
+    expect((await mark(cookie)).status).toBe(204);
+  expect(
+    await rows(db, sql`SELECT count(*)::int AS n FROM beta_shares`),
+  ).toEqual([{ n: 1 }]);
+  const linked = await linkPlayer(account, source);
+  expect(await rows(db, sql`SELECT user_id FROM beta_games`)).toEqual([
+    { user_id: linked.id },
+  ]);
+  await db.execute(
+    sql`INSERT INTO editorial_roles VALUES(${account},'editor')`,
+  );
+  expect(await rows(db, sql`SELECT 1 FROM beta_games`)).toHaveLength(0);
+});
+
+it("reports a closed synthetic cohort with mature exact-day retention and round denominators", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const db = await database(),
+    player = await guest();
+  const days = [-8, -7, -1].map((n) => dayOffset(today, n));
+  await db.execute(
+    sql`INSERT INTO beta_participants VALUES(${player.id},${days[0]})`,
+  );
+  for (const d of days) {
+    await prepareDay(d);
+    await finish(player.id, d, true);
+  }
+  const abandoned = dayOffset(today, -4);
+  await prepareDay(abandoned);
+  await perform(
+    player.id,
+    { action: "start", day: abandoned },
+    noon(abandoned),
+  );
+  await db.execute(
+    sql`INSERT INTO beta_shares SELECT id FROM game_sessions WHERE user_id=${player.id} AND day=${days[0]}`,
+  );
+  const statements = (await readFile("scripts/beta-report.sql", "utf8"))
+    .replace(/^--.*$/gm, "")
+    .split(";")
+    .map((s) => s.trim())
+    .filter((s) => s.startsWith("SELECT") || s.startsWith("WITH"));
+  const results = await db.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL TIME ZONE 'UTC'`);
+    const groups = [];
+    for (const statement of statements)
+      groups.push(await rows<Record<string, unknown>>(tx, sql.raw(statement)));
+    return groups;
+  });
+  const summary = results[0][0];
+  expect(
+    [
+      summary.starts,
+      summary.finishes,
+      summary.completion_pct,
+      summary.share_pct,
+    ].map(Number),
+  ).toEqual([4, 3, 75, 33.3]);
+  expect(
+    [
+      results[1][0].reached,
+      results[1][0].resolved,
+      results[1][0].abandoned,
+    ].map(Number),
+  ).toEqual([4, 3, 1]);
+  expect(
+    results[4].map((r) =>
+      [r.days_since_first_start, r.mature_players, r.returned].map(Number),
+    ),
+  ).toEqual([
+    [1, 1, 1],
+    [7, 1, 1],
+  ]);
 });

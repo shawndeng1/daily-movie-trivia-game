@@ -16,11 +16,13 @@ services:
     build:
       context: .
       args:
+        PRIVATE_STAGING: ${PRIVATE_STAGING:-0}
         AUTH_BASE_URL: ${AUTH_BASE_URL:?Set AUTH_BASE_URL}
         NEXT_PUBLIC_CONTACT_EMAIL: ${NEXT_PUBLIC_CONTACT_EMAIL:?Set a contact address}
     ports:
       - "127.0.0.1:3000:3000"
     environment:
+      PRIVATE_STAGING: ${PRIVATE_STAGING:-0}
       DATABASE_URL: postgresql://castcall:${POSTGRES_PASSWORD}@db:5432/castcall
       SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env}
       AUTH_BASE_URL: ${AUTH_BASE_URL:-}

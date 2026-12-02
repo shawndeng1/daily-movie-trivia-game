@@ -74,6 +74,17 @@ async function handle(request: NextRequest) {
           displayName: player.name,
           publishName: player.publish_name,
           providers,
+          betaParticipation:
+            (
+              await rows(
+                tx,
+                sql`SELECT first_day::text FROM beta_participants WHERE user_id=${player.id}`,
+              )
+            )[0] ?? null,
+          sharedEditions: await rows(
+            tx,
+            sql`SELECT g.day::text FROM beta_shares b JOIN game_sessions g ON b.game_id=g.id WHERE g.user_id=${player.id} ORDER BY day`,
+          ),
           games,
           submissions,
         };

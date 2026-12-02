@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import { prepareCurrent } from "@/server/challenges";
 import { requestPlayer } from "@/server/players";
 import { googleEnabled } from "@/server/auth";
+import { integerSetting } from "@/server/config";
 import { readJSON } from "@/server/http";
 import { z } from "zod";
 import { Command, GameError, loadState, perform } from "@/server/game";
@@ -38,9 +39,16 @@ async function handle(request: NextRequest, mutation: boolean) {
     const page = Number(params.get("page") ?? 1);
     if (!Number.isSafeInteger(page) || page < 1 || page > 1000000)
       throw new GameError("Invalid page.", 400);
+    // Start credit only after the complete bounded body is available.
+    const input = mutation
+      ? readJSON(request).then(
+          (body) => ({ body, received: performance.now() }),
+          (error: unknown) => ({ error }),
+        )
+      : null;
     await prepareCurrent();
     const user = await requestPlayer(request, !mutation);
-    if (mutation) {
+    if (input) {
       const db = await database();
       const table = user.guest
         ? sql`command_limits`
@@ -54,12 +62,30 @@ async function handle(request: NextRequest, mutation: boolean) {
       );
       if (limit.attempts > 90)
         throw new GameError("Please wait a minute before trying again.", 429);
-      const parsed = Command.safeParse(await readJSON(request));
+      const inputResult = await input;
+      if ("error" in inputResult) throw inputResult.error;
+      const { body, received } = inputResult;
+      const share = z
+        .object({ action: z.literal("shared"), day: z.iso.date() })
+        .safeParse(body);
+      if (share.success) {
+        await db.execute(sql`INSERT INTO beta_shares(game_id)
+          SELECT id FROM beta_games WHERE user_id=${user.id} AND day=${share.data.day} AND finished_at IS NOT NULL
+          ON CONFLICT DO NOTHING`);
+        return new NextResponse(null, { status: 204, headers });
+      }
+      const parsed = Command.safeParse(body);
       if (!parsed.success)
         throw new GameError("Check your answer and try again.", 400);
       if (practiceDay && practiceDay !== parsed.data.day)
         throw new GameError("Practice date mismatch.", 400);
-      await perform(user.id, parsed.data, undefined, Boolean(practiceDay));
+      await perform(
+        user.id,
+        parsed.data,
+        undefined,
+        Boolean(practiceDay),
+        received,
+      );
     }
     const response = NextResponse.json(
       {
@@ -104,9 +130,31 @@ async function handle(request: NextRequest, mutation: boolean) {
     );
   }
 }
-export const GET = observe("game", (request: NextRequest) =>
-  handle(request, false),
-);
+// Bound competing report requests before they enqueue database work. Timed
+// commands and daily views can always enter. No connections are held waiting.
+let activeReports = 0;
+const reportWaiters: (() => void)[] = [];
+export const GET = observe("game", async (request: NextRequest) => {
+  const view = request.nextUrl.searchParams.get("view");
+  if (view && !["Statistics", "Leaderboard", "Archive"].includes(view))
+    return handle(request, false);
+  const limit = integerSetting("DATABASE_POOL_MAX", 4, 50) * 12;
+  if (activeReports >= limit) {
+    if (reportWaiters.length >= 1024)
+      return NextResponse.json(
+        { error: "Records are busy. Try again shortly." },
+        { status: 429, headers: { ...headers, "Retry-After": "1" } },
+      );
+    await new Promise<void>((resolve) => reportWaiters.push(resolve));
+  } else activeReports++;
+  try {
+    return await handle(request, false);
+  } finally {
+    const next = reportWaiters.shift();
+    if (next) next();
+    else activeReports--;
+  }
+});
 export const POST = observe("game", (request: NextRequest) =>
   handle(request, true),
 );

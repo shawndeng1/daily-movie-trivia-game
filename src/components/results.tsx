@@ -28,6 +28,12 @@ export function Results({ state, now }: { state: State; now: number }) {
         await navigator.clipboard.writeText(text);
         setMessage("Copied to clipboard");
       }
+      void fetch("/api/game", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "shared", day: game.day }),
+        keepalive: true,
+      }).catch(() => {});
     } catch (e) {
       if ((e as Error).name !== "AbortError") {
         setManual(text);

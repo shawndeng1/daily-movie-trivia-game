@@ -87,6 +87,9 @@ export async function linkPlayer(accountId: string, guest: Guest | null) {
     await tx.execute(
       sql`DELETE FROM anonymous_sessions WHERE user_id=${source.id}`,
     );
+    await tx.execute(sql`INSERT INTO beta_participants(user_id,first_day)
+      SELECT ${player.id},first_day FROM beta_participants WHERE user_id=${source.id}
+      ON CONFLICT(user_id) DO UPDATE SET first_day=least(beta_participants.first_day,excluded.first_day)`);
     await tx.execute(sql`DELETE FROM users WHERE id=${source.id}`);
     return player;
   });
@@ -100,7 +103,13 @@ export async function requestPlayer(request: NextRequest, create: boolean) {
     guest = await identity();
   }
   if (session) {
-    const player = await linkPlayer(session.user.id, guest);
+    const [existing] = guest
+      ? []
+      : await rows<Player>(
+          await database(),
+          sql`SELECT id,display_name AS name,publish_name FROM users WHERE account_id=${session.user.id}`,
+        );
+    const player = existing ?? (await linkPlayer(session.user.id, guest));
     return { ...player, account: session, guest: null };
   }
   if (!guest)

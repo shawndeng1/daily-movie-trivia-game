@@ -13,7 +13,7 @@ import {
   Trophy,
   X,
 } from "lucide-react";
-import type { State } from "@/lib/contracts";
+import { settlementMs, type State } from "@/lib/contracts";
 import { Account } from "./account";
 import { Home, Rules, formatDay } from "./home";
 import { Round, type Act } from "./round";
@@ -68,8 +68,10 @@ export function Lobby({
   const request = useCallback(
     async (body?: object, p = "daily") => {
       const ticket = ++sequence.current;
-      const send = () =>
-        fetch(
+      let sent = 0;
+      const send = () => {
+        sent = performance.now();
+        return fetch(
           "/api/game?" +
             new URLSearchParams({
               period: p,
@@ -88,6 +90,7 @@ export function Lobby({
               : {}),
           },
         );
+      };
       // First visits in two tabs must agree on the browser's new cookie.
       const res =
         !body && !bootstrapped.current && navigator.locks
@@ -101,8 +104,15 @@ export function Lobby({
       if (!res.ok) throw new Error(data.error || "Couldn’t reach the game.");
       if (ticket === sequence.current) {
         bootstrapped.current = true;
-        clock.current = { server: data.now, received: performance.now() };
-        setNow(data.now);
+        const received = performance.now();
+        const handlerMs = Number(
+          res.headers.get("Server-Timing")?.match(/app;dur=([\d.]+)/)?.[1],
+        );
+        const transit = Number.isFinite(handlerMs)
+          ? Math.max(0, received - sent - handlerMs) / 2
+          : 0;
+        clock.current = { server: data.now + transit, received };
+        setNow(clock.current.server);
         setState(data);
         setRecordsKey([view, page, p].join("/"));
         setError("");
@@ -144,15 +154,24 @@ export function Lobby({
     const resume = () => {
       if (!document.hidden && !lock.current) void refresh();
     };
+    window.addEventListener("online", resume);
     document.addEventListener("visibilitychange", resume);
-    return () => document.removeEventListener("visibilitychange", resume);
+    return () => {
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("online", resume);
+    };
   }, [refresh]);
   useEffect(() => {
     if (modal) dialog.current?.showModal();
     else dialog.current?.close();
   }, [modal]);
   const command = useCallback(
-    async (body: object) => {
+    async (body: {
+      action: "start" | "next" | "answer" | "skip" | "timeout";
+      day: string;
+      round?: number;
+      answer?: string;
+    }) => {
       if (lock.current) return;
       lock.current = true;
       setPending(true);
@@ -161,8 +180,18 @@ export function Lobby({
         await request(body, period);
       } catch (e) {
         try {
-          await request(undefined, period);
-        } catch {}
+          const { game } = await request(undefined, period);
+          if (
+            game?.day === body.day &&
+            (body.action === "start" ||
+              (body.action === "next"
+                ? game.phase === "results" || game.round !== body.round
+                : game.round === body.round && game.phase !== "play"))
+          )
+            return;
+        } catch {
+          /* The player can retry when connectivity returns. */
+        }
         setError((e as Error).message);
         attempted.current = "";
         retryTime.current = performance.now() + 3000;
@@ -184,7 +213,7 @@ export function Lobby({
   useEffect(() => {
     if (
       game?.phase !== "play" ||
-      now < game.deadline ||
+      now < game.deadline + settlementMs ||
       lock.current ||
       performance.now() < retryTime.current
     )

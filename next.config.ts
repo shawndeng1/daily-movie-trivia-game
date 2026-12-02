@@ -21,6 +21,9 @@ const config: NextConfig = {
       {
         source: "/:path*",
         headers: [
+          ...(process.env.PRIVATE_STAGING === "1"
+            ? [{ key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" }]
+            : []),
           { key: "Content-Security-Policy", value: policy },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "no-referrer" },

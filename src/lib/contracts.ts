@@ -131,3 +131,6 @@ export function shareText(
     .filter(Boolean)
     .join("\n");
 }
+
+// Wait for already-received commands to settle before recording a timeout.
+export const settlementMs = 1500;
