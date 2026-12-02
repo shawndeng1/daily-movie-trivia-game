@@ -18,7 +18,12 @@
     "db:seed": "node --env-file-if-exists=.env --import tsx scripts/db.ts seed",
     "daily:prepare": "node --env-file-if-exists=.env --import tsx scripts/db.ts prepare",
     "catalog:sync": "node --env-file-if-exists=.env --import tsx scripts/db.ts sync",
-    "simulate": "node --import tsx scripts/simulate.ts"
+    "simulate": "node --import tsx scripts/simulate.ts",
+    "ops:preflight": "node --env-file-if-exists=.env --import tsx scripts/preflight.ts",
+    "ops:role": "node --env-file-if-exists=.env --import tsx scripts/role.ts",
+    "ops:retention": "node --env-file-if-exists=.env --import tsx scripts/db.ts retention",
+    "test:load": "MIXED_LOAD_TEST=1 vitest run tests/mixed-load.test.ts --reporter=verbose --silent=false",
+    "catalog:coverage": "node --env-file-if-exists=.env --import tsx scripts/db.ts coverage"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",
@@ -34,6 +39,7 @@
     "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "tsx": "4.23.15",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -46,7 +52,6 @@
     "eslint": "^9.39.5",
     "eslint-config-next": "^16.4.6",
     "tailwindcss": "^4.3.5",
-    "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
   }

@@ -2,6 +2,7 @@ import { randomUUID, createHmac } from "node:crypto";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { sql } from "drizzle-orm";
+import { accountMail } from "./mail";
 import * as schema from "./auth-schema";
 import { database, rows } from "./db";
 import { sessionSecret } from "./identity";
@@ -30,7 +31,7 @@ export function authOrigin(request: Request) {
 async function buildAuth(baseURL: string) {
   return betterAuth({
     onAPIError: { errorURL: baseURL + "/?account=1&signin=failed" },
-    logger: { level: "warn" },
+    logger: { disabled: true },
     appName: "Cast Call",
     baseURL,
     secret: await sessionSecret(),
@@ -46,9 +47,37 @@ async function buildAuth(baseURL: string) {
     },
     emailAndPassword: {
       enabled: true,
+      requireEmailVerification: true,
+      revokeSessionsOnPasswordReset: true,
+      resetPasswordTokenExpiresIn: 900,
+      sendResetPassword: async ({ user, token }) => {
+        // Recovery may only reset the account's original password provider.
+        const credential = await rows(
+          await database(),
+          sql`SELECT 1 FROM auth_account WHERE "userId"=${user.id} AND "providerId"='credential'`,
+        );
+        if (credential.length)
+          await accountMail(
+            user.email,
+            "Reset your Cast Call password",
+            baseURL + "/recover#reset=" + encodeURIComponent(token),
+          );
+      },
       minPasswordLength: 12,
       maxPasswordLength: 128,
     },
+    emailVerification: {
+      expiresIn: 3600,
+      sendOnSignUp: true,
+      autoSignInAfterVerification: false,
+      sendVerificationEmail: ({ user, token }) =>
+        accountMail(
+          user.email,
+          "Verify your Cast Call email",
+          baseURL + "/recover#verify=" + encodeURIComponent(token),
+        ),
+    },
+    verification: { storeIdentifier: "hashed" },
     session: {
       expiresIn: 7 * 86400,
       disableSessionRefresh: true,
@@ -108,13 +137,20 @@ export function authentication(request: Request) {
     cached = { origin, instance: buildAuth(origin) };
   return cached.instance;
 }
-export async function throttleAuth(request: Request, email?: string) {
+export async function throttleAuth(
+  request: Request,
+  email?: string,
+  newGuest = false,
+) {
   const db = await database();
   const key = await sessionSecret();
   const proxyHeader = process.env.AUTH_TRUSTED_IP_HEADER;
   const source = proxyHeader && request.headers.get(proxyHeader)?.trim();
   const budgets: [string, number][] = [
-    ["source/" + (source || "shared"), source ? 30 : 120],
+    [
+      (newGuest ? "guest/" : "source/") + (source || "shared"),
+      newGuest ? (source ? 45 : 1200) : source ? 30 : 120,
+    ],
   ];
   if (email) budgets.push(["email/" + email.trim().toLowerCase(), 12]);
   for (const [subject, max] of budgets) {
@@ -128,7 +164,4 @@ export async function throttleAuth(request: Request, email?: string) {
     if (entry.attempts > max)
       throw new GameError("Too many attempts. Try again in a minute.", 429);
   }
-  await db.execute(
-    sql`DELETE FROM auth_throttle WHERE window_start<now()-interval '10 minutes'`,
-  );
 }

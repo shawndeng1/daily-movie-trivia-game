@@ -1,3 +1,4 @@
+import { observe } from "@/server/telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
@@ -120,5 +121,5 @@ async function handle(request: NextRequest) {
     );
   }
 }
-export const POST = handle;
-export const GET = handle;
+export const POST = observe("account", handle);
+export const GET = observe("account", handle);

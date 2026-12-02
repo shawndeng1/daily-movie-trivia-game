@@ -36,8 +36,10 @@ export async function playerRecords(
           db,
           sql`SELECT g.day::text,g.total,
     (SELECT count(*)::int FROM player_submissions s WHERE s.game_id=g.id AND outcome='correct') AS correct,
-    (SELECT 1+count(*)::int FROM official_games o WHERE o.day=g.day AND o.finished_at IS NOT NULL AND o.total>g.total) AS rank
-    FROM official_games g WHERE g.user_id=${user} AND g.finished_at IS NOT NULL ORDER BY g.day DESC LIMIT ${pageSize + 1} OFFSET ${options.view === "Statistics" ? offset : 0}`,
+    1+(SELECT count(*)::int FROM official_games o WHERE o.finished_at IS NOT NULL AND o.day=g.day AND o.total>g.ranked_total)
+      +coalesce((SELECT sum(((o.total+a.delta)>g.ranked_total)::int-(o.total>g.ranked_total)::int)::int
+        FROM ranking_adjustments a JOIN official_games o ON o.id=a.game_id WHERE o.finished_at IS NOT NULL AND o.day=g.day AND a.delta<>0),0) AS rank
+    FROM ranked_games g WHERE g.user_id=${user} ORDER BY g.day DESC LIMIT ${pageSize + 1} OFFSET ${options.view === "Statistics" ? offset : 0}`,
         );
   const from =
     period === "all"
@@ -54,7 +56,7 @@ export async function playerRecords(
       : await rows<RankEntry & { pos: number }>(
           db,
           sql`
-    WITH scores AS (SELECT user_id,sum(total)::float8 AS total FROM official_games
+    WITH scores AS (SELECT user_id,sum(ranked_total)::float8 AS total FROM ranked_games
       WHERE finished_at IS NOT NULL AND day BETWEEN ${from} AND ${day} GROUP BY user_id),
     ranked AS (SELECT user_id,total,rank() OVER(ORDER BY total DESC)::int AS rank,
       row_number() OVER(ORDER BY total DESC,user_id)::int AS pos FROM scores)

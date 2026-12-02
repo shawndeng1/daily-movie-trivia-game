@@ -14,7 +14,7 @@ npm run db:seed
 npm run dev
 ```
 
-Open [localhost:3000](http://localhost:3000). The development server creates a signed anonymous identity and prepares the current UTC edition on demand. The preparation job also freezes the next two editions. Returning to the lobby, reloading or closing the tab preserves the game and its active deadline.
+Open [localhost:3000](http://localhost:3000). The development server creates a signed anonymous identity and prepares the current UTC edition on demand. The preparation job also builds validated drafts for the next 30 UTC dates. Returning to the lobby, reloading or closing the tab preserves the game and its active deadline.
 
 The default development database lives under `.data/postgres`. Local artwork, fonts, posters and the development movie provider work offline after installation. PGlite supports one owning process per data directory. Stop the development server before running maintenance commands against its directory. Use network PostgreSQL for multiple application instances. Use a fresh browser profile to exercise a separate anonymous player.
 
@@ -34,7 +34,7 @@ Copy `.env.example` to `.env`. Local development can use the blank defaults. The
 | POSTGRES_PASSWORD | URL-safe PostgreSQL password for the local Compose stack |
 | LOCAL_DB_DIR | Optional single-process PGlite directory, defaults to `.data/postgres` |
 
-**Docker.** Set SESSION_SECRET and POSTGRES_PASSWORD in `.env`, then run `docker compose up --build`. The app waits for PostgreSQL, applies migrations and imports missing seed films. Compose persists the database in the castdata volume.
+**Docker.** Configure the production origin, contact, mail, session, cron and database settings in the [deployment runbook](docs/deployment.md), then run `docker compose up --build`. The app waits for PostgreSQL, applies migrations and imports missing seed films. Compose persists the database in the castdata volume.
 
 **Vercel.** Import this repository as a Next.js project with Node 24. Configure a pooled, TLS-enabled PostgreSQL URL, SESSION_SECRET and CRON_SECRET. Apply migrations and seed the database from a trusted environment before release. The application also checks migration and seed state on cold start. The included cron prepares editions ahead of the daily 00:00 UTC turnover. Manual preparation uses `npm run daily:prepare`. A new installation also fills any missing current edition on demand.
 
@@ -66,3 +66,7 @@ The [Milestone 1.5 review](docs/milestone-1.5.md) records the audit findings, ve
 Guests can play immediately. Open **Account** to register, sign in, transfer progress, manage your public name, revoke other devices, export data or delete your account. **Statistics**, **Leaderboard** and **Archive** include official records and separate historical practice. The implementation report covers account setup, merge rules, data retention, verification and the Milestone 3 plan. [Milestone 2 report](docs/milestone-2.md)
 
 TMDB requires attribution for its non-commercial API and a separate agreement for commercial use. The in-game credits include its approved logo and attribution. Consult the [TMDB API FAQ](https://developer.themoviedb.org/docs/faq) before a public commercial release.
+
+## Milestone 3
+
+Use the [production runbook](docs/deployment.md) for verified accounts, local mail, editorial roles, deployment, backup and recovery. The [production readiness report](docs/milestone-3.md) records verification and measured limits. Track owner and staging acceptance in the [launch checklist](docs/launch-checklist.md).

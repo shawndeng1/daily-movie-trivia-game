@@ -1,3 +1,4 @@
+import { observe } from "@/server/telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { sql } from "drizzle-orm";
 import { prepareCurrent } from "@/server/challenges";
@@ -21,10 +22,12 @@ async function handle(request: NextRequest, mutation: boolean) {
     // nextUrl may use "localhost" internally even when the browser opened 127.0.0.1.
     const publicOrigin = new URL((secure ? "https://" : "http://") + host)
       .origin;
-    if (mutation && origin && origin !== publicOrigin)
+    if (
+      mutation &&
+      origin &&
+      origin !== (process.env.AUTH_BASE_URL || publicOrigin)
+    )
       throw new GameError("Origin mismatch.", 403);
-    await prepareCurrent();
-    const user = await requestPlayer(request, !mutation);
     const params = request.nextUrl.searchParams;
     const practiceDay = params.get("practice") ?? undefined;
     if (
@@ -35,6 +38,8 @@ async function handle(request: NextRequest, mutation: boolean) {
     const page = Number(params.get("page") ?? 1);
     if (!Number.isSafeInteger(page) || page < 1 || page > 1000000)
       throw new GameError("Invalid page.", 400);
+    await prepareCurrent();
+    const user = await requestPlayer(request, !mutation);
     if (mutation) {
       const db = await database();
       const table = user.guest
@@ -66,7 +71,11 @@ async function handle(request: NextRequest, mutation: boolean) {
           { practiceDay, page, view: params.get("view") ?? "" },
         )),
         account: user.account
-          ? { email: user.account.user.email, publishName: user.publish_name }
+          ? {
+              email: user.account.user.email,
+              emailVerified: user.account.user.emailVerified,
+              publishName: user.publish_name,
+            }
           : null,
         googleEnabled: googleEnabled(),
       },
@@ -84,7 +93,6 @@ async function handle(request: NextRequest, mutation: boolean) {
       });
     return response;
   } catch (e) {
-    if (!(e instanceof GameError)) console.error("Game API", e);
     return NextResponse.json(
       {
         error:
@@ -96,5 +104,9 @@ async function handle(request: NextRequest, mutation: boolean) {
     );
   }
 }
-export const GET = (request: NextRequest) => handle(request, false);
-export const POST = (request: NextRequest) => handle(request, true);
+export const GET = observe("game", (request: NextRequest) =>
+  handle(request, false),
+);
+export const POST = observe("game", (request: NextRequest) =>
+  handle(request, true),
+);

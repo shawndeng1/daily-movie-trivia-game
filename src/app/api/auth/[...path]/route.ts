@@ -1,3 +1,4 @@
+import { observe } from "@/server/telemetry";
 import { z } from "zod";
 import { initialize } from "@/server/challenges";
 import { authentication, authOrigin, throttleAuth } from "@/server/auth";
@@ -22,6 +23,10 @@ async function handle(request: Request) {
           "sign-up/email",
           "sign-in/social",
           "sign-out",
+          "send-verification-email",
+          "request-password-reset",
+          "reset-password",
+          "verify-email",
         ].includes(path)
       )
     )
@@ -41,6 +46,25 @@ async function handle(request: Request) {
         if (!parsed.success)
           throw new GameError("Enter a valid email and password.", 400);
         body = { ...parsed.data, name: "Cast Call player" };
+      } else if (
+        path === "request-password-reset" ||
+        path === "send-verification-email"
+      ) {
+        const parsed = z
+          .object({ email: credentials.shape.email })
+          .safeParse(input);
+        if (!parsed.success) throw new GameError("Enter a valid email.", 400);
+        body = parsed.data;
+      } else if (path === "reset-password" || path === "verify-email") {
+        const token = z.string().min(1).max(2048);
+        const parsed = (
+          path === "reset-password"
+            ? z.object({ token, newPassword: z.string().min(12).max(128) })
+            : z.object({ token })
+        ).safeParse(input);
+        if (!parsed.success)
+          throw new GameError("Check your link and password.", 400);
+        body = parsed.data;
       } else if (path === "sign-in/social") {
         body = {
           provider: "google",
@@ -57,17 +81,34 @@ async function handle(request: Request) {
     const auth = await authentication(request);
     const headers = new Headers(request.headers);
     headers.delete("content-length");
+    const verified = path === "verify-email" && body && "token" in body;
+    const target = new URL("/api/auth/" + path, origin);
+    if (callback) target.search = new URL(request.url).search;
+    if (verified && body && "token" in body)
+      target.searchParams.set("token", body.token);
+    if (path === "request-password-reset" || path === "send-verification-email")
+      headers.delete("cookie");
     const response = await auth.handler(
-      new Request(
-        origin + new URL(request.url).pathname + new URL(request.url).search,
-        {
-          method: request.method,
-          headers,
-          body: body ? JSON.stringify(body) : undefined,
-        },
-      ),
+      new Request(target, {
+        method: verified ? "GET" : request.method,
+        headers,
+        body: !verified && body ? JSON.stringify(body) : undefined,
+      }),
     );
     response.headers.set("Cache-Control", "private, no-store");
+    if (verified)
+      return Response.json(
+        {
+          ok: response.ok,
+          message: response.ok
+            ? "Email verified."
+            : "This link has expired or is invalid.",
+        },
+        {
+          status: response.ok ? 200 : 400,
+          headers: { "Cache-Control": "no-store" },
+        },
+      );
     if (response.ok && path.endsWith("/email")) {
       // The browser authenticates with the library's HttpOnly cookie.
       const cleanHeaders = new Headers(response.headers);
@@ -88,5 +129,5 @@ async function handle(request: Request) {
     );
   }
 }
-export const GET = handle;
-export const POST = handle;
+export const GET = observe("auth", handle);
+export const POST = observe("auth", handle);

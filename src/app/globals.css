@@ -47,6 +47,7 @@ button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 summary:focus-visible,
+select:focus-visible,
 textarea:focus-visible {
   outline: 3px solid var(--gold);
   outline-offset: 4px;
@@ -1367,4 +1368,52 @@ dialog > p {
   .account-nav {
     min-height: 44px;
   }
+}
+.ops-page {
+  max-width: 74rem;
+  margin-inline: auto;
+  padding: 1.25rem;
+}
+.ops-page details {
+  margin-block: 0.8rem;
+}
+.table-scroll {
+  overflow: auto;
+  max-height: 28rem;
+}
+.ops-page td,
+.ops-page th {
+  padding: 0.4rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.ops-page td {
+  vertical-align: top;
+}
+.account-page select,
+.account-page textarea {
+  font: inherit;
+  color: inherit;
+  background: #151613;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.5rem;
+}
+footer > div {
+  flex-wrap: wrap;
+}
+footer a {
+  color: inherit;
+}
+
+.account-page form > button:not(.button),
+.account-page > button {
+  min-height: 44px;
+  border: 1px solid var(--gold);
+  border-radius: 6px;
+  padding: 0.45rem 0.85rem;
+  color: var(--gold);
+}
+.account-page > p + p {
+  margin-top: 0.8rem;
 }

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { sql } from "drizzle-orm";
-import { database, migrate, rows } from "./db";
+import { database, migrate, rows, type Executor } from "./db";
 import { seedCatalog } from "./catalog";
 import {
   dayOffset,
@@ -66,6 +66,151 @@ export function selectFilms(day: string, candidates: Candidate[], seed = day) {
   }
   return selected;
 }
+export async function publicationCandidates(tx: Executor, day: string) {
+  const cutoff = day < isoDay() ? day : isoDay();
+  const candidates = await rows<
+    Omit<Candidate, "success"> & {
+      votes: number;
+      popularity: number;
+      castRecognition: number;
+      curatedTier: number | null;
+      attempts: number;
+      successes: number;
+    }
+  >(
+    tx,
+    sql`
+      WITH credits AS (
+        SELECT c.movie_id, count(*) AS n, coalesce(avg(a.popularity) FILTER (WHERE c.billing<5),0) AS recognition
+        FROM editorial_cast c JOIN actors a ON a.id=c.actor_id GROUP BY c.movie_id
+      ), history AS (
+        SELECT q.movie_id,count(*)::int AS attempts,count(*) FILTER(WHERE s.outcome='correct')::int AS successes
+        FROM official_submissions s JOIN challenge_questions q USING(day,round) WHERE q.day<${cutoff} GROUP BY q.movie_id
+      )
+      SELECT m.id,coalesce(e.title,m.title) AS title,release_year AS year,poster,genres,country,franchise,votes,popularity,
+        coalesce(e.tier,CASE WHEN curated THEN m.tier END) AS "curatedTier", credits.recognition AS "castRecognition",
+        coalesce(attempts,0) AS attempts,coalesce(successes,0) AS successes,
+        greatest((SELECT max(q.day) FROM challenge_questions q WHERE q.movie_id=m.id AND q.day<${day}),
+          recent.last)::text AS last
+      FROM movies m LEFT JOIN movie_edits e ON e.movie_id=m.id
+      LEFT JOIN (SELECT (film->'film'->>'id')::int AS movie_id,max(day) AS last FROM edition_drafts,
+        LATERAL jsonb_array_elements(scheduled) film WHERE day<${day} GROUP BY 1) recent ON recent.movie_id=m.id
+      JOIN credits ON credits.movie_id=m.id LEFT JOIN history ON history.movie_id=m.id
+      WHERE eligible AND credits.n>=4`,
+  );
+  const year = Number(day.slice(0, 4));
+  return candidates.map((f) => ({ ...f, success: estimatedSuccess(f, year) }));
+}
+async function createLineup(tx: Executor, day: string) {
+  const cutoff = day < isoDay() ? day : isoDay();
+  const films = selectFilms(
+    day,
+    await publicationCandidates(tx, day),
+    randomBytes(16).toString("hex"),
+  );
+  const rounds: Snapshot[] = [];
+  for (const film of films) rounds.push(await freezeMovie(tx, film.id, cutoff));
+  return rounds;
+}
+
+export async function freezeMovie(
+  tx: Executor,
+  movieId: number,
+  cutoff: string,
+): Promise<Snapshot> {
+  const [f] = await rows<Film>(
+    tx,
+    sql`SELECT m.id,coalesce(e.title,m.title) AS title,m.release_year AS year,m.genres,m.poster FROM movies m LEFT JOIN movie_edits e ON e.movie_id=m.id WHERE m.id=${movieId} AND m.eligible`,
+  );
+  if (!f) throw new Error("Choose an eligible movie.");
+  const [config] = await rows<{ prior_strength: number }>(
+    tx,
+    sql`SELECT prior_strength FROM scoring_configurations WHERE version=2`,
+  );
+  const cast = await rows<CastMember>(
+    tx,
+    sql`SELECT a.id,coalesce(e.name,a.name) AS name,a.photo,a.popularity,c.billing,c.character_name AS character,
+        coalesce(e.aliases, ARRAY(SELECT alias FROM actor_aliases x WHERE x.actor_id=a.id)) AS aliases
+        FROM editorial_cast c JOIN actors a ON a.id=c.actor_id LEFT JOIN actor_edits e ON e.actor_id=a.id
+        WHERE c.movie_id=${movieId} ORDER BY c.billing,a.id`,
+  );
+  if (cast.length < 4)
+    throw new Error("Choose a movie with at least four credited performers.");
+  const past = await rows<{ actor_id: number; n: number }>(
+    tx,
+    sql`SELECT d.actor_id,sum(d.count)::int AS n FROM answer_distributions d
+        JOIN challenge_questions q USING(day,round) WHERE q.movie_id=${f.id} AND q.day<${cutoff} GROUP BY d.actor_id`,
+  );
+  const snap: Snapshot = {
+    film: {
+      id: f.id,
+      title: f.title,
+      year: f.year,
+      genres: f.genres,
+      poster: f.poster,
+    },
+    cast: freezeScores(
+      cast,
+      Object.fromEntries(past.map((p) => [p.actor_id, p.n])),
+      config.prior_strength,
+    ),
+  };
+  return snap;
+}
+
+export function validateLineup(rounds: Snapshot[]) {
+  if (
+    rounds.length !== 7 ||
+    new Set(rounds.map((r) => r.film.id)).size !== 7 ||
+    rounds.some(
+      (r) =>
+        r.cast.length < 4 ||
+        !r.film.title ||
+        !r.film.poster ||
+        r.cast.some(
+          (a) =>
+            !Number.isInteger(a.points) || a.points < 100 || a.points > 1000,
+        ),
+    )
+  )
+    throw new Error("Invalid edition lineup.");
+}
+
+export async function publishLineup(
+  tx: Executor,
+  day: string,
+  rounds: Snapshot[],
+) {
+  validateLineup(rounds);
+  await tx.execute(
+    sql`INSERT INTO daily_challenges(day,scoring_version) VALUES (${day},2)`,
+  );
+  for (const [i, round] of rounds.entries())
+    await tx.execute(
+      sql`INSERT INTO challenge_questions VALUES (${day},${i + 1},${round.film.id},${JSON.stringify(round)}::jsonb)`,
+    );
+  await tx.execute(sql`DELETE FROM edition_drafts WHERE day=${day}`);
+}
+
+export async function createDraft(tx: Executor, day: string) {
+  if (
+    (
+      await rows(
+        tx,
+        sql`SELECT day FROM daily_challenges WHERE day=${day} UNION ALL SELECT day FROM edition_drafts WHERE day=${day}`,
+      )
+    ).length
+  )
+    return false;
+  const lineup = await createLineup(tx, day);
+  validateLineup(lineup);
+  const data = JSON.stringify(lineup);
+  await tx.execute(
+    sql`INSERT INTO edition_drafts(day,rounds,scheduled) VALUES(${day},${data}::jsonb,${data}::jsonb)`,
+  );
+  return true;
+}
+
 export async function prepareDay(day: string) {
   const db = await database();
   await db.transaction(async (tx) => {
@@ -75,82 +220,20 @@ export async function prepareDay(day: string) {
         .length
     )
       return;
-    const cutoff = day < isoDay() ? day : isoDay();
-    const candidates = await rows<
-      Omit<Candidate, "success"> & {
-        votes: number;
-        popularity: number;
-        castRecognition: number;
-        curatedTier: number | null;
-        attempts: number;
-        successes: number;
-      }
-    >(
+    const [draft] = await rows<{ scheduled: Snapshot[] }>(
       tx,
-      sql`
-      WITH credits AS (
-        SELECT c.movie_id, count(*) AS n, coalesce(avg(a.popularity) FILTER (WHERE c.billing<5),0) AS recognition
-        FROM movie_cast c JOIN actors a ON a.id=c.actor_id GROUP BY c.movie_id
-      ), history AS (
-        SELECT q.movie_id,count(*)::int AS attempts,count(*) FILTER(WHERE s.outcome='correct')::int AS successes
-        FROM official_submissions s JOIN challenge_questions q USING(day,round) WHERE q.day<${cutoff} GROUP BY q.movie_id
-      )
-      SELECT m.id,title,release_year AS year,poster,genres,country,franchise,votes,popularity,
-        CASE WHEN curated THEN tier END AS "curatedTier", credits.recognition AS "castRecognition",
-        coalesce(attempts,0) AS attempts,coalesce(successes,0) AS successes,
-        (SELECT max(q.day)::text FROM challenge_questions q WHERE q.movie_id=m.id AND q.day<${day}) AS last
-      FROM movies m JOIN credits ON credits.movie_id=m.id LEFT JOIN history ON history.movie_id=m.id
-      WHERE eligible AND credits.n>=4`,
+      sql`SELECT scheduled FROM edition_drafts WHERE day=${day}`,
     );
-    const year = Number(day.slice(0, 4));
-    const films = selectFilms(
+    await publishLineup(
+      tx,
       day,
-      candidates.map((f) => ({ ...f, success: estimatedSuccess(f, year) })),
-      randomBytes(16).toString("hex"),
+      draft?.scheduled ?? (await createLineup(tx, day)),
     );
-    await tx.execute(
-      sql`INSERT INTO daily_challenges(day,scoring_version) VALUES (${day},2)`,
-    );
-    const [config] = await rows<{ prior_strength: number }>(
-      tx,
-      sql`SELECT prior_strength FROM scoring_configurations WHERE version=2`,
-    );
-    for (const [i, f] of films.entries()) {
-      const cast = await rows<CastMember>(
-        tx,
-        sql`SELECT a.id,a.name,a.photo,a.popularity,c.billing,c.character_name AS character,
-        ARRAY(SELECT alias FROM actor_aliases x WHERE x.actor_id=a.id) AS aliases FROM movie_cast c JOIN actors a ON a.id=c.actor_id
-        WHERE c.movie_id=${f.id} ORDER BY c.billing,a.id`,
-      );
-      const past = await rows<{ actor_id: number; n: number }>(
-        tx,
-        sql`SELECT d.actor_id,sum(d.count)::int AS n FROM answer_distributions d
-        JOIN challenge_questions q USING(day,round) WHERE q.movie_id=${f.id} AND q.day<${cutoff} GROUP BY d.actor_id`,
-      );
-      const snap: Snapshot = {
-        film: {
-          id: f.id,
-          title: f.title,
-          year: f.year,
-          genres: f.genres,
-          poster: f.poster,
-        },
-        cast: freezeScores(
-          cast,
-          Object.fromEntries(past.map((p) => [p.actor_id, p.n])),
-          config.prior_strength,
-        ),
-      };
-      await tx.execute(
-        sql`INSERT INTO challenge_questions VALUES (${day},${i + 1},${f.id},${JSON.stringify(snap)}::jsonb)`,
-      );
-    }
   });
 }
 const cache = globalThis as typeof globalThis & {
   castCallReady?: Promise<void>;
   castCurrent?: { day: string; promise: Promise<void> };
-  castPrepared?: { day: string; promise: Promise<void> };
 };
 export async function initialize() {
   cache.castCallReady ??= (async () => {
@@ -175,13 +258,16 @@ export async function prepareCurrent(day = isoDay()) {
 }
 export async function prepareWindow(day = isoDay()) {
   await initialize();
-  if (cache.castPrepared?.day === day) return cache.castPrepared.promise;
-  const promise = (async () => {
-    for (let i = 0; i <= 2; i++) await prepareDay(dayOffset(day, i));
-  })().catch((e) => {
-    if (cache.castPrepared?.day === day) delete cache.castPrepared;
-    throw e;
-  });
-  cache.castPrepared = { day, promise };
-  return promise;
+  await prepareDay(day);
+  const db = await database();
+  const missed = await rows<{ day: string }>(
+    db,
+    sql`SELECT day::text FROM edition_drafts WHERE day<${day} ORDER BY day`,
+  );
+  for (const edition of missed) await prepareDay(edition.day);
+  for (let i = 1; i <= 30; i++)
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(412260)`);
+      await createDraft(tx, dayOffset(day, i));
+    });
 }

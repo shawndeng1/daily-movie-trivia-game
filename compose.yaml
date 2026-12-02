@@ -13,7 +13,11 @@ services:
       timeout: 3s
       retries: 15
   app:
-    build: .
+    build:
+      context: .
+      args:
+        AUTH_BASE_URL: ${AUTH_BASE_URL:?Set AUTH_BASE_URL}
+        NEXT_PUBLIC_CONTACT_EMAIL: ${NEXT_PUBLIC_CONTACT_EMAIL:?Set a contact address}
     ports:
       - "127.0.0.1:3000:3000"
     environment:
@@ -23,8 +27,22 @@ services:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       AUTH_TRUSTED_IP_HEADER: ${AUTH_TRUSTED_IP_HEADER:-}
-      CRON_SECRET: ${CRON_SECRET:-}
+      NEXT_PUBLIC_CONTACT_EMAIL: ${NEXT_PUBLIC_CONTACT_EMAIL:?Set a contact address}
+      MAIL_PROVIDER: resend
+      MAIL_FROM: ${MAIL_FROM:?Set MAIL_FROM}
+      MAIL_API_KEY: ${MAIL_API_KEY:?Set MAIL_API_KEY}
+      DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-4}
+      EXPIRED_GRANT_DAYS: ${EXPIRED_GRANT_DAYS:-7}
+      UNCLAIMED_HISTORY_DAYS: ${UNCLAIMED_HISTORY_DAYS:-365}
+      THROTTLE_RETENTION_MINUTES: ${THROTTLE_RETENTION_MINUTES:-10}
+      AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-730}
+      CRON_SECRET: ${CRON_SECRET:?Set CRON_SECRET}
       TMDB_READ_TOKEN: ${TMDB_READ_TOKEN:-}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     depends_on:
       db:
         condition: service_healthy

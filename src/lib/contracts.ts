@@ -68,7 +68,11 @@ export interface State {
   };
   personalRank: RankEntry | null;
   more: { leaders: boolean; archive: boolean; history: boolean };
-  account?: { email: string; publishName: boolean } | null;
+  account?: {
+    email: string;
+    emailVerified: boolean;
+    publishName: boolean;
+  } | null;
   googleEnabled?: boolean;
   archive: {
     day: string;

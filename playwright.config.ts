@@ -1,7 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
+process.env.LOCAL_MAIL_DIR ??= mkdtempSync(
+  join(tmpdir(), "cast-browser-mail-"),
+);
+process.env.E2E_EDITOR_EMAIL ??= randomUUID() + "@example.test";
+process.env.E2E_EDITOR_PASSWORD ??= randomUUID();
 export default defineConfig({
   testDir: "tests/e2e",
   fullyParallel: false,
@@ -20,6 +26,7 @@ export default defineConfig({
     timeout: 180000,
     env: {
       LOCAL_DB_DIR: mkdtempSync(join(tmpdir(), "cast-call-browser-")),
+      LOCAL_MAIL_DIR: process.env.LOCAL_MAIL_DIR,
       NEXT_DIST_DIR: ".next-e2e",
       DATABASE_URL: process.env.E2E_DATABASE_URL ?? "",
       SESSION_SECRET: "isolated-browser-test-session-key-0001",

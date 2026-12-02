@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { mailToken } from "../mailbox";
 import { randomUUID } from "node:crypto";
 
 test("register during a game, resume on another device, manage privacy and revoke access", async ({
@@ -15,6 +16,18 @@ test("register during a game, resume on another device, manage privacy and revok
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
+  await expect(
+    page.getByText("Check your email to verify your address, then sign in."),
+  ).toBeVisible();
+  await page.goto("/recover#verify=" + (await mailToken(email, "verify")));
+  await page.getByRole("button", { name: "Confirm email address" }).click();
+  await expect(
+    page.getByText("Email verified. You can sign in now."),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Return to account" }).click();
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Continue with email" }).click();
   await expect(
     page.getByRole("heading", { name: "Account settings" }),
   ).toBeVisible();
@@ -124,6 +137,20 @@ test("keeps exports and settings scoped to the signed-in player", async ({
       });
       expect(result.ok()).toBe(true);
       expect(await result.json()).toEqual({ ok: true });
+      expect(
+        (
+          await ctx.request.post("/api/auth/verify-email", {
+            data: { token: await mailToken(emails[i], "verify") },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await ctx.request.post("/api/auth/sign-in/email", {
+            data: { email: emails[i], password: "another long passphrase" },
+          })
+        ).ok(),
+      ).toBe(true);
     }
     const [first, second] = contexts;
     const owner = await (await first.request.get("/api/account")).json();
@@ -170,4 +197,41 @@ test("keeps exports and settings scoped to the signed-in player", async ({
   } finally {
     await Promise.all(contexts.map((c) => c.close()));
   }
+});
+
+test("recovers a verified account through the private mail link and revokes an existing device", async ({
+  page,
+}) => {
+  const email = randomUUID() + "@example.test",
+    password = "an initial device passphrase",
+    newPassword = "a changed device passphrase";
+  const call = (path: string, data: object) =>
+    page.request.post("/api/auth/" + path, {
+      data,
+      headers: { origin: "http://127.0.0.1:3100" },
+    });
+  expect((await call("sign-up/email", { email, password })).ok()).toBe(true);
+  expect(
+    (
+      await call("verify-email", { token: await mailToken(email, "verify") })
+    ).ok(),
+  ).toBe(true);
+  expect((await call("sign-in/email", { email, password })).ok()).toBe(true);
+  expect((await page.request.get("/api/account")).ok()).toBe(true);
+  expect((await call("request-password-reset", { email })).ok()).toBe(true);
+  const token = await mailToken(email, "reset");
+  await page.goto("/recover#reset=" + token);
+  await page.getByLabel("New password").fill(newPassword);
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByRole("status")).toHaveText(
+    "Password changed. Sign in again on each device.",
+  );
+  expect(page.url()).not.toContain(token);
+  expect((await page.request.get("/api/account")).status()).toBe(401);
+  expect((await call("reset-password", { token, newPassword })).status()).toBe(
+    400,
+  );
+  expect(
+    (await call("sign-in/email", { email, password: newPassword })).ok(),
+  ).toBe(true);
 });

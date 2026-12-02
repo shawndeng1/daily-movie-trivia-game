@@ -18,9 +18,9 @@ PostgreSQL is the deployment store. Local single-process development uses a pers
 
 ## Publication and scoring
 
-A UTC date owns one frozen edition. A player request prepares today's edition if needed. The job prepares today and the next two dates. Publication and catalog writes coordinate through database advisory locks. A transaction publishes all seven rounds together.
+A UTC date owns one frozen edition. A player request prepares today's edition if needed. The job publishes today and prepares validated drafts for the next 30 UTC dates. Administrators can freeze a reviewed future revision before turnover. Publication and catalog writes coordinate through database advisory locks. A transaction publishes all seven rounds together.
 
-For new editions the model estimates the probability of naming any credited performer in 25 seconds. It uses vote breadth, recognition of the principal cast, sustained audience interest in older films, franchise and editorial recognition, and capped current popularity. Prior completed UTC days contribute film-level correct and resolved attempts with 80 prior observations. Candidates are sorted by estimated success and divided into seven descending bands. The picker penalizes recent repeats and repeated genres, franchises, countries and decades. Production uses private randomness at publication. Simulations use reproducible seeds.
+For new editions the model estimates the probability of naming any credited performer in 25 seconds. It uses vote breadth, recognition of the principal cast, sustained audience interest in older films, franchise and editorial recognition, and capped current popularity. Prior completed UTC days contribute film-level correct and resolved attempts with 80 prior observations. Candidates are sorted by estimated success and divided into seven descending bands. The picker penalizes recent repeats and repeated genres, franchises, countries and decades. Production uses private randomness when generating a lineup. Simulations use reproducible seeds.
 
 Scoring version 2 estimates each actor's share of the film's correct picks. The prior combines cast billing and actor recognition. Historical counts gradually outweigh 80 prior picks. A common answer has a higher estimated probability and earns fewer points on the 100–1,000 scale. A failed round contributes to difficulty. Only correct picks of eligible actors contribute to rarity. The separate live reveal percentage shows the share of all resolved attempts and requires at least ten attempts. Official points come from the stored snapshot and player submission. Version 1 editions and their scores continue to load from their original records.
 
@@ -41,4 +41,4 @@ Before public catalog activation, populate a staging database with TMDB credenti
 
 ## Milestone 3 implementation plan
 
-The next milestone covers editorial authorization, future-edition management, dispute review, operational monitoring and production load testing. The sequence and acceptance checks are in the [Milestone 3 plan](milestone-2.md#milestone-3-implementation-plan).
+The sequence and acceptance checks are in the [Milestone 3 plan](milestone-2.md#milestone-3-implementation-plan). The implemented editorial, security and operations boundaries and their measured results are in the [production readiness report](milestone-3.md).

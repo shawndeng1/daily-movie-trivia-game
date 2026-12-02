@@ -55,6 +55,21 @@ export function Account({
       {state.account ? (
         <>
           <p className="subtitle">{state.account.email}</p>
+          {!state.account.emailVerified && (
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                submit(
+                  "/api/auth/send-verification-email",
+                  { email: state.account?.email },
+                  "Check your email to verify your address.",
+                )
+              }
+            >
+              Send verification email
+            </Button>
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -180,6 +195,9 @@ export function Account({
                   email: values.get("email"),
                   password: values.get("password"),
                 },
+                register
+                  ? "Check your email to verify your address, then sign in."
+                  : "",
               );
             }}
           >
@@ -223,6 +241,39 @@ export function Account({
               </Button>
             )}
           </form>
+          <details>
+            <summary>Recover password or resend verification</summary>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const email = new FormData(e.currentTarget).get("email");
+                const button = (e.nativeEvent as SubmitEvent)
+                  .submitter as HTMLButtonElement;
+                void submit(
+                  "/api/auth/" + button.value,
+                  { email },
+                  "If your account is eligible, check your email for the link.",
+                );
+              }}
+            >
+              <label>
+                Account email
+                <input
+                  type="email"
+                  name="email"
+                  required
+                  maxLength={254}
+                  autoComplete="email"
+                />
+              </label>
+              <button disabled={busy} value="request-password-reset">
+                Send password reset
+              </button>
+              <button disabled={busy} value="send-verification-email">
+                Resend verification
+              </button>
+            </form>
+          </details>
           <details>
             <summary>How guest progress transfers</summary>
             <p>

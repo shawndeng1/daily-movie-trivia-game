@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { sql, type SQL } from "drizzle-orm";
 import { database, rows, type Executor } from "./db";
 import { identity, playerAlias } from "./identity";
-import { authentication } from "./auth";
+import { authentication, throttleAuth } from "./auth";
 import { GameError } from "./game";
 import type { NextRequest } from "next/server";
 
@@ -94,8 +94,11 @@ export async function linkPlayer(accountId: string, guest: Guest | null) {
 export async function requestPlayer(request: NextRequest, create: boolean) {
   const session = await accountSession(request);
   const cookie = request.cookies.get("cast_session")?.value;
-  const guest =
-    cookie || !session ? await identity(cookie, !session && create) : null;
+  let guest = cookie ? await identity(cookie, false) : null;
+  if (!session && !guest && create) {
+    await throttleAuth(request, undefined, true);
+    guest = await identity();
+  }
   if (session) {
     const player = await linkPlayer(session.user.id, guest);
     return { ...player, account: session, guest: null };

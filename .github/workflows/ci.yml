@@ -27,7 +27,11 @@ jobs:
       - run: npm run lint
       - run: npm test
         env: { CATALOG_SCALE_TEST: "1", LEADERBOARD_SCALE_TEST: "1" }
+      - run: npm test
+        env: { TEST_DATABASE_URL: "", CATALOG_SCALE_TEST: "1", LEADERBOARD_SCALE_TEST: "1" }
       - run: npm run simulate -- 14
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+      - run: npm run test:e2e
+        env: { E2E_DATABASE_URL: "postgresql://castcall:ci_ephemeral@localhost:5432/castcall_test" }

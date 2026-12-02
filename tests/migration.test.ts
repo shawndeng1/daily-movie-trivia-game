@@ -110,8 +110,37 @@ it("upgrades a Milestone 1 database while preserving its published score and edi
       sql`SELECT id,deadline,phase,round,total FROM game_sessions`,
     ),
   ).toEqual(before);
+  // Materialize a signed-in M2 player alongside the existing guest history.
+  for (const stmt of upgrade
+    .split(";")
+    .map((s) => s.trim())
+    .filter(Boolean))
+    await db.execute(sql.raw(stmt));
+  await db.execute(
+    sql`INSERT INTO schema_migrations(name) VALUES('005_accounts_and_practice.sql')`,
+  );
+  const account = randomUUID(),
+    player = randomUUID();
+  await db.execute(
+    sql`INSERT INTO auth_user VALUES(${account},'Account','upgrade@example.test',false,null,now(),now())`,
+  );
+  await db.execute(
+    sql`INSERT INTO users(id,account_id,display_name) VALUES(${player},${account},'Player')`,
+  );
+  await db.execute(
+    sql`INSERT INTO auth_session(id,token,"userId","expiresAt","createdAt","updatedAt") VALUES(${randomUUID()},'fixture-token',${account},now()+interval '1 day',now(),now())`,
+  );
+  const capture = () =>
+    rows(
+      db,
+      sql`SELECT (SELECT jsonb_agg(a) FROM auth_session a) AS sessions,(SELECT jsonb_agg(a) FROM auth_user a) AS accounts,
+    (SELECT jsonb_agg(a) FROM anonymous_sessions a) AS grants,(SELECT jsonb_agg(g) FROM game_sessions g) AS games,
+    (SELECT jsonb_agg(q) FROM challenge_questions q) AS lineup,(SELECT jsonb_agg(s) FROM player_submissions s) AS submissions`,
+    );
+  const previous = await capture();
   await migrate();
   await migrate();
+  expect(await capture()).toEqual(previous);
   expect(
     await rows(
       db,

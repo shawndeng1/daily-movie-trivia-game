@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import Image from "next/image";
 import {
   Archive,
@@ -335,6 +336,8 @@ export function Lobby({
           Daily movie trivia
         </div>
         <div>
+          <Link href="/privacy">Privacy</Link> <Link href="/terms">Terms</Link>{" "}
+          <Link href="/contact">Contact</Link>
           <button onClick={() => setModal("rules")}>Game rules</button>
           <button onClick={() => setModal("credits")}>
             Credits <Info size={13} />

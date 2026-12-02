@@ -269,8 +269,8 @@ export async function gameView(
     if (practice) return game;
     const [position] = await rows<{ n: number; better: number }>(
       db,
-      sql`SELECT count(*)::int AS n,count(*) FILTER(WHERE total>${g.total})::int AS better
-      FROM official_games WHERE day=${day} AND finished_at IS NOT NULL`,
+      sql`SELECT count(*)::int AS n,count(*) FILTER(WHERE ranked_total>(SELECT ranked_total FROM ranked_games WHERE id=${g.id}))::int AS better
+      FROM ranked_games WHERE day=${day}`,
     );
     game.rank = position.better + 1;
     game.percentile =
