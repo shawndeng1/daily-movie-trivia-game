@@ -181,11 +181,11 @@ it("isolates archive games from official scoring, practice reveals and future ed
     practiceDay: past,
   });
   expect(progress.game?.reveal).toMatchObject({
-    name: null,
+    name: q.snapshot.cast[0].name,
     alternatives: [],
     points: q.snapshot.cast[0].points,
   });
-  expect(JSON.stringify(progress)).not.toContain(q.snapshot.cast[0].name);
+  expect(progress.game?.reveal?.film.poster).toBe(q.snapshot.film.poster);
   for (let r = 1; r <= 7; r++) {
     if (r > 1)
       await perform(

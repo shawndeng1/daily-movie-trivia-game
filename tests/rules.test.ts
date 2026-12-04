@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  freezeScores,
+  freezeScores as scoreCast,
   matchActor,
   normalizeName,
   type CastMember,
@@ -32,6 +32,11 @@ const cast = [
   actor(5, "Jean-Claude Van Damme", 12),
   actor(6, "Lupita Nyong’o", 50),
 ];
+const freezeScores = (
+  cast: Parameters<typeof scoreCast>[0],
+  counts: Record<number, number>,
+) => scoreCast(cast, counts, 80, 2);
+
 describe("frozen scoring v2", () => {
   it("uses billing and popularity for a finite bounded cold start", () => {
     const frozen = freezeScores(cast, {});
@@ -151,6 +156,7 @@ it("shares only points and aggregate statistics", () => {
     ],
     null,
     "https://example.org",
+    2,
   );
   expect(result).toContain("🟪 980");
   expect(result).not.toContain("Hidden");

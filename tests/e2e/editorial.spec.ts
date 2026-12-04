@@ -1,3 +1,4 @@
+import { capture } from "./screenshot";
 import { test, expect } from "@playwright/test";
 test("a verified operator previews and approves a future edition through the editorial desk", async ({
   page,
@@ -22,7 +23,8 @@ test("a verified operator previews and approves a future edition through the edi
   await page
     .getByRole("button", { name: "Create edition", exact: true })
     .click();
-  await expect(page.getByText("Revision 1 · Scoring version 2")).toBeVisible();
+  await expect(page.getByText("Revision 1 · Scoring version 3")).toBeVisible();
+  await capture(page, "editorial");
   await page
     .getByRole("combobox", { name: "Action", exact: true })
     .selectOption("publish");

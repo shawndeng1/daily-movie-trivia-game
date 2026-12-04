@@ -1,3 +1,4 @@
+import { currentVersion, discreteVersion, discreteTiers } from "../lib/scoring";
 export interface CastMember {
   id: number;
   name: string;
@@ -73,11 +74,11 @@ export function matchActor<T extends CastMember>(
   );
   return fuzzy.length === 1 ? fuzzy[0].actor : undefined;
 }
-export function freezeScores(
+export function estimatedPickShares(
   cast: CastMember[],
   counts: Record<number, number>,
   priorStrength = 80,
-): FrozenActor[] {
+) {
   // Condition on correct picks. Skips and timeouts measure film difficulty,
   // but do not make every correct actor in a difficult film a rare pick.
   const attempts = cast.reduce(
@@ -90,15 +91,45 @@ export function freezeScores(
       Math.pow(1 + a.billing, 1.25),
   );
   const weightTotal = weights.reduce((a, b) => a + b, 0);
+  return cast.map(
+    (actor, i) =>
+      ((counts[actor.id] ?? 0) + (priorStrength * weights[i]) / weightTotal) /
+      (attempts + priorStrength),
+  );
+}
+
+export function freezeScores(
+  cast: CastMember[],
+  counts: Record<number, number>,
+  priorStrength = 80,
+  version = currentVersion,
+): FrozenActor[] {
+  const shares = estimatedPickShares(cast, counts, priorStrength);
+  const commonCount = new Map<number, number>();
+  [...shares]
+    .sort((a, b) => b - a)
+    .forEach((share, i) => {
+      if (!commonCount.has(share)) commonCount.set(share, i);
+    });
   return cast.map((actor, i) => {
-    const p =
-      ((counts[actor.id] || 0) + (priorStrength * weights[i]) / weightTotal) /
-      (attempts + priorStrength);
-    const points = Math.max(
-      100,
-      Math.min(1000, Math.round(1000 - 900 * Math.sqrt(p))),
-    );
-    return { ...actor, points };
+    const p = shares[i];
+    if (version === 2)
+      return {
+        ...actor,
+        points: Math.max(
+          100,
+          Math.min(1000, Math.round(1000 - 900 * Math.sqrt(p))),
+        ),
+      };
+    if (version !== discreteVersion)
+      throw new Error("Unsupported scoring model.");
+    const rank = commonCount.get(p)!;
+    const tier = discreteTiers.findLast(
+      (t) =>
+        p < t.below &&
+        rank >= Math.min(cast.length - 1, Math.ceil(t.fraction * cast.length)),
+    )!;
+    return { ...actor, points: tier.min };
   });
 }
 export const isoDay = (date = new Date()) => date.toISOString().slice(0, 10);

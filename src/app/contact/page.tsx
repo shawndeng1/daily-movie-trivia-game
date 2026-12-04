@@ -1,4 +1,5 @@
 "use client";
+import { Input } from "@/components/ui/input";
 import Link from "next/link";
 import { useState } from "react";
 export default function Contact() {
@@ -47,18 +48,18 @@ export default function Contact() {
       >
         <label>
           Edition date in UTC
-          <input type="date" name="day" required />
+          <Input type="date" name="day" required />
         </label>
         <label>
           Round
-          <input type="number" name="round" min="1" max="7" required />
+          <Input type="number" name="round" min="1" max="7" required />
         </label>
         <label>
           Reason for review
           <textarea name="note" minLength={3} maxLength={300} required />
         </label>
         <label>
-          <input type="checkbox" name="appeal" /> Appeal a resolved decision
+          <Input type="checkbox" name="appeal" /> Appeal a resolved decision
         </label>
         <button>Send review request</button>
         <p role="status">{message}</p>

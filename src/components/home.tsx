@@ -1,16 +1,6 @@
-import {
-  ArrowRight,
-  Clapperboard,
-  Clock3,
-  Film,
-  ListVideo,
-  Play,
-  ScanFace,
-  Sparkles,
-  Ticket,
-  Trophy,
-} from "lucide-react";
-import { rarityTiers, type State } from "@/lib/contracts";
+import { ArrowRight } from "lucide-react";
+import type { State } from "@/lib/contracts";
+import { dailyMaximum, tiersFor } from "@/lib/scoring";
 import { Button } from "./ui/button";
 
 export function countdown(ms: number) {
@@ -28,134 +18,94 @@ export function formatDay(day: string, short = false) {
     timeZone: "UTC",
   }).format(new Date(day + "T12:00:00Z"));
 }
-const rules = [
-  {
-    Icon: Clapperboard,
-    title: "Meet the movie",
-    text: "Seven films, one at a time. Each round goes a little deeper into cinema.",
-  },
-  {
-    Icon: ScanFace,
-    title: "Name a cast member",
-    text: "You have 25 seconds to name any credited actor from the film.",
-  },
-  {
-    Icon: Sparkles,
-    title: "Go for rarity",
-    text: "The less obvious your pick, the more you score. Earn up to 1,000 points per film.",
-  },
-];
-export function Rules() {
+export function Rules({ version }: { version: number }) {
   return (
     <section className="rules">
-      <div className="section-title">
-        <h2>How to play</h2>
-        <span />
-      </div>
-      <div className="rule-grid">
-        {rules.map(({ Icon, title, text }, i) => (
-          <article className="rule-card" key={title}>
-            <div className={"rule-icon tone-" + i}>
-              <Icon size={23} strokeWidth={1.65} />
-            </div>
-            <h3>{title}</h3>
-            <p>{text}</p>
-          </article>
-        ))}
-      </div>
+      <h2>How to play</h2>
+      <ol>
+        <li>Each edition has seven films. You have 25 seconds per film.</li>
+        <li>Enter the full name of any credited cast member, then submit.</li>
+        <li>
+          Less common answers earn more points. A perfect edition earns{" "}
+          {dailyMaximum(version).toLocaleString()}.
+        </li>
+      </ol>
     </section>
   );
 }
+
 export function Home({
   info,
   now,
   game,
   busy,
   onPlay,
+  version,
 }: {
   info: Pick<State, "day" | "number" | "next">;
   now: number;
   game: State["game"];
   busy: boolean;
   onPlay: () => void;
+  version?: number;
 }) {
-  const edition = String(info.number).padStart(3, "0");
   return (
-    <>
-      <div className="lobby-date">
-        <div>
-          <span className="live-dot" /> DAILY SCREENING
-        </div>
-        <time>{formatDay(info.day)}</time>
+    <div className="daily-page">
+      <div className="edition-line">
+        <span>
+          Daily challenge <b>№ {String(info.number).padStart(3, "0")}</b>
+        </span>
+        <time dateTime={info.day}>{formatDay(info.day)}</time>
       </div>
       <section className="marquee">
-        <div className="hero">
-          <div className="hero-copy">
-            <div className="edition">
-              <Ticket size={15} /> DAILY CHALLENGE <b>№ {edition}</b>
-            </div>
-            <h1>
-              The Daily
-              <br />
-              <em>Cast Call</em>
-            </h1>
-            <p>
-              Name a cast member from each film.
-              <br />
-              The rarer your pick, the higher your score.
-            </p>
-            <Button disabled={busy} onClick={onPlay}>
-              <Play size={15} fill="currentColor" />
-              {busy
-                ? "Loading challenge…"
-                : game?.phase === "results"
-                  ? "View results"
-                  : game
-                    ? "Resume challenge"
-                    : "Play today's challenge"}
-              <ArrowRight size={17} />
-            </Button>
+        <div className="hero-copy">
+          <h1>
+            The daily
+            <br />
+            <em>screening.</em>
+          </h1>
+          <p>
+            Seven films. Name a cast member from each one. The rarer your pick,
+            the more you score.
+          </p>
+          <Button disabled={busy} onClick={onPlay}>
+            {busy
+              ? "Loading challenge…"
+              : game?.phase === "results"
+                ? "View results"
+                : game
+                  ? "Resume challenge"
+                  : "Play today's challenge"}
+            <ArrowRight size={17} />
+          </Button>
+          <div className="game-facts">
+            <span>25s per film</span>
+            {version && (
+              <span>{dailyMaximum(version).toLocaleString()} max points</span>
+            )}
           </div>
         </div>
-        <div className="facts">
-          <div>
-            <Film />
-            <span>
-              <strong>7</strong> films
-            </span>
-          </div>
-          <div>
-            <Clock3 />
-            <span>
-              <strong>25s</strong> per round
-            </span>
-          </div>
-          <div>
-            <Trophy />
-            <span>
-              <strong>7,000</strong> max points
-            </span>
-          </div>
-          <div className="reset">
-            <span>Next challenge</span>
-            <strong>{countdown(info.next - now)}</strong>
-          </div>
-        </div>
+        <div className="camera-plate" aria-hidden="true" />
       </section>
-      <Rules />
-      <div className="rarity-strip">
-        <span>
-          <ListVideo size={17} /> Rarity scale
-        </span>
-        <div>
-          {rarityTiers.map(({ label: v }, i) => (
-            <span className={"rarity r" + i} key={v}>
-              <i />
-              {v}
-            </span>
-          ))}
-        </div>
-      </div>
-    </>
+      {version && (
+        <section className="rarity-guide" aria-labelledby="scale-title">
+          <div className="scale-heading">
+            <h2 id="scale-title">The rarity scale</h2>
+            <small>Next edition in {countdown(info.next - now)}</small>
+          </div>
+          <ol>
+            {tiersFor(version).map((tier) => (
+              <li key={tier.min} data-tone={tier.tone}>
+                <strong>
+                  {tier.min}
+                  <small>{version < 3 ? "+ " : " "}pts</small>
+                </strong>
+                <span>{tier.label}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+    </div>
   );
 }

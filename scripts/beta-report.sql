@@ -5,9 +5,9 @@ SET LOCAL TIME ZONE 'UTC';
 SELECT count(*) AS starts, count(finished_at) AS finishes,
   round(100.0*count(finished_at)/nullif(count(*),0),1) AS completion_pct,
   round(avg(extract(epoch FROM finished_at-started_at))::numeric,1) AS mean_finish_seconds,
-  round(avg(total) FILTER (WHERE finished_at IS NOT NULL),1) AS mean_finished_score,
+  round(avg(total*factor) FILTER (WHERE finished_at IS NOT NULL)/10,1) AS mean_finished_score_out_of_700,
   round(100.0*count(b.game_id)/nullif(count(finished_at),0),1) AS share_pct
-FROM beta_games g LEFT JOIN beta_shares b ON b.game_id=g.id WHERE day<current_date;
+FROM beta_games g JOIN edition_scales USING(day) LEFT JOIN beta_shares b ON b.game_id=g.id WHERE day<current_date;
 
 -- Last active round of unfinished games includes departure during reveal.
 SELECT r AS round, count(g.id) AS reached, count(s.round) AS resolved,
@@ -19,8 +19,8 @@ SELECT r AS round, count(g.id) AS reached, count(s.round) AS resolved,
 FROM generate_series(1,7) r LEFT JOIN beta_games g ON g.round>=r AND g.day<current_date
 LEFT JOIN player_submissions s ON s.game_id=g.id AND s.round=r GROUP BY r ORDER BY r;
 
-SELECT least(total/1000,6)*1000 AS band_start,count(*) AS finishes
-FROM beta_games WHERE finished_at IS NOT NULL AND day<current_date GROUP BY 1 ORDER BY 1;
+SELECT least(total*factor/1000,6)*100 AS band_start_out_of_700,count(*) AS finishes
+FROM beta_games JOIN edition_scales USING(day) WHERE finished_at IS NOT NULL AND day<current_date GROUP BY 1 ORDER BY 1;
 
 SELECT q.movie_id,g.day,s.round,s.actor_id,s.points,count(*) AS picks,
   round(100.0*count(*)/sum(count(*)) OVER(PARTITION BY g.day,s.round),1) AS pct_of_correct

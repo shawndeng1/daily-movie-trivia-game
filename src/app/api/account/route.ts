@@ -49,8 +49,8 @@ async function handle(request: NextRequest) {
         );
         const games = await rows(
           tx,
-          sql`SELECT id,day::text,mode,superseded,round,phase,started_at,deadline,total,finished_at
-          FROM game_sessions WHERE user_id=${player.id} ORDER BY day,mode,started_at`,
+          sql`SELECT id,day::text,mode,superseded,round,phase,started_at,deadline,total,finished_at,scoring_version,7*round_max AS maximum
+          FROM game_sessions JOIN edition_scales USING(day) WHERE user_id=${player.id} ORDER BY day,mode,started_at`,
         );
         const submissions = await rows(
           tx,

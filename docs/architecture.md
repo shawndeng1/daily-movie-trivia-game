@@ -12,7 +12,7 @@ Milestone 1 delivers the playable game. Milestone 2 expands identity and long-te
 
 ## Runtime boundaries
 
-React renders the current screen. Next.js route handlers validate commands and derive identity from an HttpOnly signed cookie. The game service owns timing, transitions, scoring and disclosure. Only the active film is returned until the player finishes. SQL transactions serialize commands for a game and unique keys constrain each player to one official session per UTC day.
+React renders the current screen. Next.js route handlers validate commands and derive identity from an HttpOnly signed cookie. The game service owns timing, transitions, scoring and disclosure. The open prompt includes only the current film title and year. Resolution unlocks that film’s poster and performer information. Completion unlocks the seven-film breakdown. SQL transactions serialize commands for a game and unique keys constrain each player to one official session per UTC day.
 
 PostgreSQL is the deployment store. Local single-process development uses a persistent PGlite database when DATABASE_URL is absent. Both run the same SQL migrations and server queries through Drizzle. The local mode requires no network, Docker daemon or API credentials after dependency installation.
 
@@ -22,7 +22,7 @@ A UTC date owns one frozen edition. A player request prepares today's edition if
 
 For new editions the model estimates the probability of naming any credited performer in 25 seconds. It uses vote breadth, recognition of the principal cast, sustained audience interest in older films, franchise and editorial recognition, and capped current popularity. Prior completed UTC days contribute film-level correct and resolved attempts with 80 prior observations. Candidates are sorted by estimated success and divided into seven descending bands. The picker penalizes recent repeats and repeated genres, franchises, countries and decades. Production uses private randomness when generating a lineup. Simulations use reproducible seeds.
 
-Scoring version 2 estimates each actor's share of the film's correct picks. The prior combines cast billing and actor recognition. Historical counts gradually outweigh 80 prior picks. A common answer has a higher estimated probability and earns fewer points on the 100–1,000 scale. A failed round contributes to difficulty. Only correct picks of eligible actors contribute to rarity. The separate live reveal percentage shows the share of all resolved attempts and requires at least ten attempts. Official points come from the stored snapshot and player submission. Version 1 editions and their scores continue to load from their original records.
+Scoring version 3 maps the 80-pick smoothed actor distribution to six discrete awards. An absolute probability threshold and a within-cast rank threshold protect higher awards across cast sizes. The daily maximum is 700. Version 1 and 2 editions retain their frozen classic awards, 7,000-point ceiling and share format. All-time comparisons normalize each finish to its fraction of the available maximum. Official results and practice read the stored award. Live reveal percentages require ten resolved attempts. [Boundaries and validation](milestone-3.6.md#scoring-and-calibration)
 
 Run `npm run simulate -- 14` to preview fourteen fixture editions and compare score percentiles for casual and enthusiast populations. Add `--films` after the day count for per-film distributions. The development CLI uses local catalog data and never reads or publishes official editions.
 

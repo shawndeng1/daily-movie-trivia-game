@@ -13,6 +13,7 @@ import {
   Trophy,
   X,
 } from "lucide-react";
+import { currentVersion } from "@/lib/scoring";
 import { settlementMs, type State } from "@/lib/contracts";
 import { Account } from "./account";
 import { Home, Rules, formatDay } from "./home";
@@ -242,45 +243,47 @@ export function Lobby({
     setActive(false);
     window.scrollTo({ top: 0, behavior: "instant" });
   }
+  const inPlay = view === "Daily challenge" && active && game?.phase === "play";
   return (
-    <div className="site">
-      <header className="topbar">
-        <div className="header-inner">
-          <button
-            className="brand"
-            aria-label="Cast Call home"
-            onClick={() => change("Daily challenge")}
-          >
-            <span className="brand-icon">
-              <Clapperboard size={23} strokeWidth={2.25} />
-            </span>
-            Cast Call<span className="brand-dot">.</span>
-          </button>
-          <nav aria-label="Main navigation">
-            {nav.map(({ label, Icon }) => (
-              <button
-                key={label}
-                aria-current={view === label ? "page" : undefined}
-                onClick={() => change(label)}
-              >
-                <Icon size={15} />
-                {label}
-              </button>
-            ))}
-          </nav>
-          <button
-            className="account-nav"
-            aria-current={view === "Account" ? "page" : undefined}
-            onClick={() => change("Account")}
-          >
-            Account
-          </button>
-          <span className="streak">
-            <Flame size={15} />
-            {state?.streak ?? 0} day streak
-          </span>
-        </div>
-      </header>
+    <div className={inPlay ? "site timed" : "site"}>
+      {!inPlay && (
+        <header className="topbar">
+          <div className="header-inner">
+            <button
+              className="brand"
+              aria-label="Cast Call home"
+              onClick={() => change("Daily challenge")}
+            >
+              Cast Call<span className="brand-dot">.</span>
+            </button>
+            <nav aria-label="Main navigation">
+              {nav.map(({ label, Icon }) => (
+                <button
+                  key={label}
+                  aria-current={view === label ? "page" : undefined}
+                  onClick={() => change(label)}
+                >
+                  <Icon size={15} />
+                  {label}
+                </button>
+              ))}
+            </nav>
+            <button
+              className="account-nav"
+              aria-current={view === "Account" ? "page" : undefined}
+              onClick={() => change("Account")}
+            >
+              Account
+            </button>
+            {Boolean(state?.streak) && (
+              <span className="streak">
+                <Flame size={15} />
+                {state?.streak ?? 0} day streak
+              </span>
+            )}
+          </div>
+        </header>
+      )}
       <main>
         {error && (
           <div className="error" role="alert">
@@ -324,6 +327,7 @@ export function Lobby({
             <Home
               info={info}
               now={now}
+              version={state?.scoringVersion}
               game={game ?? null}
               busy={!state || pending}
               onPlay={start}
@@ -356,23 +360,26 @@ export function Lobby({
           <p role="status">Loading your records…</p>
         )}
       </main>
-      <footer>
-        <div>
-          <span className="footer-brand">
-            <Clapperboard size={16} /> Cast Call
-          </span>
-          <i />
-          Daily movie trivia
-        </div>
-        <div>
-          <Link href="/privacy">Privacy</Link> <Link href="/terms">Terms</Link>{" "}
-          <Link href="/contact">Contact</Link>
-          <button onClick={() => setModal("rules")}>Game rules</button>
-          <button onClick={() => setModal("credits")}>
-            Credits <Info size={13} />
-          </button>
-        </div>
-      </footer>
+      {!inPlay && (
+        <footer>
+          <div>
+            <span className="footer-brand">
+              <Clapperboard size={16} /> Cast Call
+            </span>
+            <i />
+            Daily movie trivia
+          </div>
+          <div>
+            <Link href="/privacy">Privacy</Link>{" "}
+            <Link href="/terms">Terms</Link>{" "}
+            <Link href="/contact">Contact</Link>
+            <button onClick={() => setModal("rules")}>Game rules</button>
+            <button onClick={() => setModal("credits")}>
+              Credits <Info size={13} />
+            </button>
+          </div>
+        </footer>
+      )}
       <dialog
         aria-label={modal === "rules" ? "Game rules" : "Credits"}
         ref={dialog}
@@ -388,7 +395,7 @@ export function Lobby({
         </button>
         {modal === "rules" ? (
           <>
-            <Rules />
+            <Rules version={state?.scoringVersion ?? currentVersion} />
             <p>
               One official game per guest or account each UTC day. Skipped,
               incorrect and late answers score zero. You can pause between

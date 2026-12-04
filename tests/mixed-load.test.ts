@@ -97,9 +97,19 @@ it.runIf(process.env.MIXED_LOAD_TEST === "1")(
     await db.execute(
       sql`INSERT INTO daily_challenges(day,scoring_version) SELECT ${day}::date-i,2 FROM generate_series(1,28) i`,
     );
-    await db.execute(
-      sql`INSERT INTO challenge_questions SELECT c.day,q.round,q.movie_id,q.snapshot FROM daily_challenges c CROSS JOIN challenge_questions q WHERE q.day=${day} AND c.day<${day}`,
+    const activeQuestions = await rows<{ round: number; snapshot: Snapshot }>(
+      db,
+      sql`SELECT round,snapshot FROM challenge_questions WHERE day=${day}`,
     );
+    for (const q of activeQuestions) {
+      const historical = {
+        ...q.snapshot,
+        cast: freezeScores(q.snapshot.cast, {}, 80, 2),
+      };
+      await db.execute(
+        sql`INSERT INTO challenge_questions SELECT day,${q.round},${historical.film.id},${JSON.stringify(historical)}::jsonb FROM daily_challenges WHERE day<${day}`,
+      );
+    }
     await db.execute(
       sql`INSERT INTO game_sessions(id,user_id,day,round,phase,deadline,total,finished_at) SELECT gen_random_uuid(),u.id,c.day,7,'results',now(),0,NULL FROM users u CROSS JOIN daily_challenges c WHERE c.day<${day}`,
     );

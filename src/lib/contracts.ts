@@ -1,3 +1,4 @@
+import { awardTier, discreteVersion } from "./scoring";
 export type Outcome = "correct" | "incorrect" | "skip" | "timeout";
 export interface Film {
   id: number;
@@ -20,19 +21,21 @@ export interface Reveal {
   example?: { name: string; character: string; photo: string | null };
 }
 export interface Game {
+  scoringVersion: number;
   practice?: true;
   day: string;
   round: number;
   phase: "play" | "reveal" | "results";
   deadline: number;
   total: number;
-  film: Film;
+  film: Pick<Film, "title" | "year">;
   reveal?: Reveal;
   rounds?: Reveal[];
   rank?: number;
   percentile?: number | null;
 }
 export interface RecordEntry {
+  scoringVersion: number;
   day: string;
   total: number;
   correct: number;
@@ -45,6 +48,7 @@ export interface RankEntry {
   rank: number;
 }
 export interface State {
+  scoringVersion: number;
   day: string;
   number: number;
   now: number;
@@ -63,7 +67,12 @@ export interface State {
   statistics?: {
     rounds: { round: number; average: number; accuracy: number }[];
     distribution: { band: number; games: number }[];
-    rarest: { name: string; film: string; points: number } | null;
+    rarest: {
+      name: string;
+      film: string;
+      points: number;
+      scoringVersion: number;
+    } | null;
     practice: { games: number; best: number };
   };
   personalRank: RankEntry | null;
@@ -75,6 +84,7 @@ export interface State {
   } | null;
   googleEnabled?: boolean;
   archive: {
+    scoringVersion: number;
     day: string;
     number: number;
     players: number;
@@ -83,43 +93,38 @@ export interface State {
   }[];
   leaders: RankEntry[];
 }
-export const rarityTiers = [
-  { min: 100, label: "Common", symbol: "⬜" },
-  { min: 350, label: "Uncommon", symbol: "🟨" },
-  { min: 550, label: "Rare", symbol: "🟩" },
-  { min: 750, label: "Very rare", symbol: "🟦" },
-  { min: 900, label: "Legendary", symbol: "🟪" },
-];
-export function rarityLevel(points: number) {
-  return rarityTiers.reduce(
-    (level, tier, i) => (points >= tier.min ? i : level),
-    0,
-  );
-}
-export function rarity(points: number) {
-  return rarityTiers[rarityLevel(points)].label;
-}
-export const tierNames = [
-  "Blockbuster",
-  "Audience favorite",
-  "Popular",
-  "Moderate",
-  "Challenging",
-  "Difficult",
-  "Expert",
-];
 export function shareText(
   dayNumber: number,
   rounds: Reveal[],
   percentile: number | null | undefined,
   url: string,
+  version: number,
 ) {
   const blocks = rounds.map(
     (r) =>
-      (r.points ? rarityTiers[rarityLevel(r.points)].symbol : "🟥") +
+      (r.points
+        ? awardTier(r.points, version).symbol
+        : version === discreteVersion
+          ? "⬛"
+          : "🟥") +
       " " +
       r.points,
   );
+  if (version === discreteVersion) {
+    const total = rounds.reduce((sum, round) => sum + round.points, 0);
+    const correct = rounds.filter(
+      (round) => round.outcome === "correct",
+    ).length;
+    return [
+      `Cast Call #${String(dayNumber).padStart(3, "0")}`,
+      "",
+      ...blocks,
+      "",
+      `${total}/700 · ${correct}/7`,
+      "",
+      url,
+    ].join("\n");
+  }
   return [
     `🎬 Cast Call · Daily Challenge #${dayNumber}`,
     ...blocks,

@@ -1,6 +1,6 @@
 # Cast Call
 
-A daily movie trivia game. Each player gets the same seven films, from blockbusters to deeper cuts. Name one credited cast member in 25 seconds. Rarer picks earn more points, up to 7,000 per edition.
+A daily movie trivia game. Each player gets the same seven films, from blockbusters to deeper cuts. Name one credited cast member in 25 seconds. Rarer picks earn more points, up to 700 per new edition. The poster and cast appear after each resolved round. Earlier editions retain their original scores.
 
 ## Play locally
 
@@ -70,3 +70,7 @@ TMDB requires attribution for its non-commercial API and a separate agreement fo
 ## Milestone 3
 
 Use the [production runbook](docs/deployment.md) for verified accounts, local mail, editorial roles, deployment, backup and recovery. The [production readiness report](docs/milestone-3.md) records verification and measured limits. Track owner and staging acceptance in the [launch checklist](docs/launch-checklist.md).
+
+## Milestone 3.6
+
+The [gameplay and visual refinement report](docs/milestone-3.6.md) covers the six-tier model, compatibility, simulations, responsive screenshots and verification. The [design system](docs/design-system.md) documents shared components and accessibility.

@@ -1,3 +1,4 @@
+import { capture } from "./screenshot";
 import { test, expect } from "@playwright/test";
 import { mailToken } from "../mailbox";
 import { randomUUID } from "node:crypto";
@@ -11,7 +12,8 @@ test("register during a game, resume on another device, manage privacy and revok
   await page.goto("/");
   await page.getByRole("button", { name: "Play today's challenge" }).click();
   const first = await (await page.request.get("/api/game")).json();
-  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.goto("/?account=1");
+  await capture(page, "sign-in");
   await page.getByRole("button", { name: "Register", exact: true }).click();
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
@@ -31,6 +33,7 @@ test("register during a game, resume on another device, manage privacy and revok
   await expect(
     page.getByRole("heading", { name: "Account settings" }),
   ).toBeVisible();
+  await capture(page, "account");
   await page
     .getByLabel("Display name", { exact: true })
     .fill("New Screen Name");
@@ -94,14 +97,17 @@ test("plays an archive edition on mobile and keeps official records empty", asyn
 }) => {
   await page.setViewportSize({ width: 320, height: 680 });
   await page.goto("/?view=Archive");
+  await expect(
+    page.getByRole("link", { name: "Play practice" }).first(),
+  ).toBeVisible();
+  await capture(page, "archive-320");
   await page.getByRole("link", { name: "Play practice" }).first().click();
   await page.getByRole("button", { name: "Start practice" }).click();
-  await expect(
-    page.getByText("ARCHIVE PRACTICE", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByLabel("Name a credited cast member")).toBeFocused();
   for (let round = 1; round <= 7; round++) {
+    await expect(page.locator(".poster")).toHaveCount(0);
     await page.getByRole("button", { name: "Skip", exact: true }).click();
-    await expect(page.getByText("One credited answer")).toHaveCount(0);
+    await expect(page.getByText("One credited answer")).toBeVisible();
     await page
       .getByRole("button", {
         name: round === 7 ? "See my results" : "Next movie",

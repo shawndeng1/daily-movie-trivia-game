@@ -207,6 +207,7 @@ it("limits evidence to the owner and reverses a reviewed ranking change without 
   await change({ action: "resolve", caseId: c.id, status: "upheld" });
   const adjust = (delta: number, previous: number) =>
     change({ action: "adjust", caseId: c.id, delta, previous });
+  expect((await adjust(701, 0)).status).toBe(409);
   expect((await adjust(150, 0)).ok).toBe(true);
   await expect(
     db.execute(sql`UPDATE game_sessions SET total=150 WHERE id=${c.game_id}`),

@@ -1,5 +1,7 @@
 # Gameplay latency and timer fairness
 
+The December 3, 2026 release repeated both workload profiles against the six-tier scoring model and a same-host 3.5 reference. At 1,000 players, answer p95 measured 40 ms for distributed arrivals and 2,791 ms for synchronized arrivals. The tables below record the December 2 milestone. [Milestone 3.6 comparison at all six cohort sizes](milestone-3.6.md#performance)
+
 On December 2, 2026, the production Next.js server and native PostgreSQL 17.12 met all five provisional endpoint targets on loopback in the distributed workload at every tested cohort size. At 1,000 virtual players the answer p95 was **42 ms**. When all 1,000 started together it was **2,891 ms**. That burst exceeds the processing-credit window. Keep hosted capacity and timer fairness under overload open as launch gates.
 
 ## Measurement

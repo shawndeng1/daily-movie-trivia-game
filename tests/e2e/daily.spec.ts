@@ -1,3 +1,4 @@
+import { capture } from "./screenshot";
 import { expect, test } from "@playwright/test";
 import { fixtures } from "../../src/server/catalog";
 test("play seven films, resume a round, share spoiler-free results and browse records", async ({
@@ -44,6 +45,7 @@ test("play seven films, resume a round, share spoiler-free results and browse re
     page.getByRole("heading", { name: "That’s a wrap." }),
   ).toBeVisible();
   await expect(page.locator(".results-list details")).toHaveCount(7);
+  await capture(page, "results");
   await page.evaluate(() =>
     Object.defineProperty(navigator, "share", {
       value: undefined,
@@ -53,12 +55,15 @@ test("play seven films, resume a round, share spoiler-free results and browse re
   await page.getByRole("button", { name: "Share results" }).click();
   await expect(page.getByRole("status")).toHaveText("Copied to clipboard");
   const text = await page.evaluate(() => navigator.clipboard.readText());
-  expect(text).toContain("1/7 correct");
+  expect(text).toContain("/700 · 1/7");
   expect(text).not.toContain(title);
   await page.getByRole("button", { name: "Statistics", exact: true }).click();
   await expect(page.getByText("Personal best")).toBeVisible();
+  await expect(page.locator(".recharts-surface").first()).toBeVisible();
+  await capture(page, "statistics");
   await page.getByRole("button", { name: "Leaderboard", exact: true }).click();
   await expect(page.getByText("(you)", { exact: false })).toBeVisible();
+  await capture(page, "leaderboard");
   await page
     .getByRole("button", { name: "Daily challenge", exact: true })
     .first()
@@ -116,7 +121,7 @@ test("plays at 320px with poster fallback, keyboard focus and manual sharing", a
   await expect(input).toHaveAccessibleDescription(
     new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
   );
-  await expect(page.locator(".poster-fallback")).toBeVisible();
+  await expect(page.locator(".poster")).toHaveCount(0);
   // The browser's wall clock can change while the server-owned timer is running.
   await page.evaluate(() => {
     const original = Date.now.bind(Date);
@@ -127,6 +132,8 @@ test("plays at 320px with poster fallback, keyboard focus and manual sharing", a
   await expect(
     page.getByRole("heading", { name: "Incorrect answer" }),
   ).toBeFocused();
+  await expect(page.locator(".poster-fallback")).toBeVisible();
+  await capture(page, "incorrect-320");
   for (let round = 2; round <= 7; round++) {
     await page.getByRole("button", { name: "Next movie" }).click();
     await expect(input).toBeFocused();
@@ -159,7 +166,7 @@ test("plays at 320px with poster fallback, keyboard focus and manual sharing", a
   await page.getByRole("button", { name: "Share results" }).click();
   const shared = page.getByRole("textbox", { name: "Spoiler-free results" });
   await expect(shared).toBeVisible();
-  expect(await shared.inputValue()).toContain("0/7 correct");
+  expect(await shared.inputValue()).toContain("0/700 · 0/7");
   expect(await shared.inputValue()).not.toContain(title);
 });
 test("requires a valid cookie and bounded JSON commands, and discloses only the active film", async ({
@@ -188,10 +195,18 @@ test("requires a valid cookie and bounded JSON commands, and discloses only the 
   expect(response.headers()["cache-control"]).toContain("no-store");
   const current = await response.json();
   expect(Object.keys(current.game).sort()).toEqual(
-    ["day", "round", "phase", "deadline", "total", "film"].sort(),
+    [
+      "day",
+      "round",
+      "phase",
+      "deadline",
+      "total",
+      "film",
+      "scoringVersion",
+    ].sort(),
   );
   expect(Object.keys(current.game.film).sort()).toEqual(
-    ["id", "title", "year", "poster", "genres"].sort(),
+    ["title", "year"].sort(),
   );
   expect((await request.get("/api/jobs/daily")).status()).toBe(401);
 });

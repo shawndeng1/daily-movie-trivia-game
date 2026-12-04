@@ -40,3 +40,32 @@ it.runIf(process.env.LEADERBOARD_SCALE_TEST === "1")(
   },
   120000,
 );
+
+it("starts a fresh report snapshot for arrivals during a read and recovers after a failed read", async () => {
+  const { createReportBatch } = await import("../src/server/report-batch");
+  const read = createReportBatch<string>();
+  const db = await database();
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const batches: string[][] = [];
+  async function fetchPage(users: string[]) {
+    const snapshot = batches.push(users);
+    if (snapshot === 1) {
+      started.resolve();
+      await release.promise;
+      throw new Error("Read interrupted");
+    }
+    return (viewer: string) => snapshot + "/" + viewer;
+  }
+  const first = read(db, "page", "first", fetchPage);
+  await started.promise;
+  const later = Promise.all(
+    ["second", "third"].map((viewer) => read(db, "page", viewer, fetchPage)),
+  );
+  const failed = expect(first).rejects.toThrow("Read interrupted");
+  release.resolve();
+  await failed;
+  expect(await later).toEqual(["2/second", "2/third"]);
+  expect(batches).toEqual([["first"], ["second", "third"]]);
+  expect(await read(db, "page", "third", fetchPage)).toBe("3/third");
+});

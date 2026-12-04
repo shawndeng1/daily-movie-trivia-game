@@ -1,4 +1,5 @@
 "use client";
+import { Input } from "@/components/ui/input";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -55,7 +56,7 @@ export default function Recovery() {
           {link.mode === "reset" && (
             <label>
               New password
-              <input
+              <Input
                 type="password"
                 autoComplete="new-password"
                 name="password"

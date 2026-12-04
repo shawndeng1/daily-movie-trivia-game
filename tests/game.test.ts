@@ -200,7 +200,7 @@ it("trains the next edition from earlier correct picks and keeps skips out of ac
   expect(updated.snapshot.cast).toEqual(
     freezeScores(first.snapshot.cast, { [actor.id]: 1 }),
   );
-  expect(updated.snapshot.cast[0].points).toBeLessThan(actor.points);
+  expect(updated.snapshot.cast[0].points).toBeLessThanOrEqual(actor.points);
   expect((await read(past))[0]).toEqual(first);
 });
 

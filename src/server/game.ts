@@ -112,11 +112,17 @@ async function databaseTime(db: Executor) {
   return new Date(clock.now).getTime();
 }
 async function lockPlayer(db: Executor, user: string) {
-  if (
-    !(await rows(db, sql`SELECT id FROM users WHERE id=${user} FOR UPDATE`))
-      .length
-  )
+  // Materialize the row lock before sampling the clock. A waiting reader
+  // must reconcile against the time after the preceding command committed.
+  const [locked] = await rows<{ now: Date | string }>(
+    db,
+    sql`
+    WITH locked AS MATERIALIZED (SELECT id FROM users WHERE id=${user} FOR UPDATE)
+    SELECT clock_timestamp() AS now FROM locked`,
+  );
+  if (!locked)
     throw new GameError("Your session changed. Reload the lobby.", 401);
+  return new Date(locked.now).getTime();
 }
 export function submissionTime(
   now: number,
@@ -202,6 +208,7 @@ export async function perform(
   });
 }
 interface RevealedSubmission extends Submission {
+  scoringVersion: number;
   snapshot: Snapshot;
   picks: number;
   attempts: number;
@@ -258,56 +265,60 @@ export async function gameView(
     await resolveRound(db, g, "timeout", "", now, practice);
     g.phase = "reveal";
   }
-  const [current] = await rows<{ film: Game["film"] }>(
-    db,
-    sql`SELECT snapshot->'film' AS film FROM challenge_questions WHERE day=${g.day} AND round=${g.round}`,
-  );
-  const game: Game = {
+  const base = {
     ...(practice ? { practice: true as const } : {}),
     day,
     round: g.round,
     phase: g.phase,
     deadline: new Date(g.deadline).getTime(),
     total: g.total,
-    film: current.film,
   };
-  if (g.phase === "play") return game;
+  const readPrompt = async () => {
+    const [prompt] = await rows<Pick<Game, "film" | "scoringVersion">>(
+      db,
+      sql`
+      SELECT jsonb_build_object('title',snapshot->'film'->'title','year',snapshot->'film'->'year') AS film,
+        scoring_version AS "scoringVersion"
+      FROM challenge_questions JOIN daily_challenges USING(day) WHERE day=${day} AND round=${g.round}`,
+    );
+    return prompt;
+  };
+  if (g.phase === "play") return { ...base, ...(await readPrompt()) };
   const completed = g.phase === "results";
   const submissions = await rows<RevealedSubmission>(
     db,
-    sql`SELECT s.round,s.actor_id,s.outcome,s.points,q.snapshot,
+    sql`SELECT s.round,s.actor_id,s.outcome,s.points,q.snapshot,c.scoring_version AS "scoringVersion",
       coalesce(d.count,0) AS picks,
       CASE WHEN s.actor_id IS NOT NULL THEN (SELECT count(*)::int FROM official_submissions p WHERE p.day=s.day AND p.round=s.round) ELSE 0 END AS attempts,
       CASE WHEN ${completed} THEN (SELECT a.actor_id FROM answer_distributions a WHERE a.day=s.day AND a.round=s.round AND a.count>0
        ORDER BY a.count DESC,a.actor_id LIMIT 1) END AS common_actor
-      FROM player_submissions s JOIN challenge_questions q USING(day,round)
+      FROM player_submissions s JOIN challenge_questions q USING(day,round) JOIN daily_challenges c USING(day)
       LEFT JOIN answer_distributions d USING(day,round,actor_id)
       WHERE s.game_id=${g.id} AND (${completed} OR s.round=${g.round}) ORDER BY s.round`,
   );
-  if (!completed) {
-    game.reveal = reveal(submissions[0], false);
-    if (practice) {
-      Object.assign(game.reveal, {
-        example: undefined,
-        name: null,
-        character: null,
-        photo: null,
-        percent: null,
-      });
-    }
-  }
-  if (completed) {
-    game.rounds = submissions.map((s) => reveal(s, true));
-    if (practice) return game;
-    const [position] = await rows<{ n: number; better: number }>(
-      db,
-      sql`SELECT count(*)::int AS n,count(*) FILTER(WHERE ranked_total>(SELECT ranked_total FROM ranked_games WHERE id=${g.id}))::int AS better
+  const current = submissions.find((s) => s.round === g.round);
+  const prompt = current
+    ? {
+        scoringVersion: current.scoringVersion,
+        film: {
+          title: current.snapshot.film.title,
+          year: current.snapshot.film.year,
+        },
+      }
+    : await readPrompt();
+  const game: Game = { ...base, ...prompt };
+  if (!completed && current) return { ...game, reveal: reveal(current, false) };
+  if (!completed) throw new Error("Resolved round has no submission.");
+  game.rounds = submissions.map((s) => reveal(s, true));
+  if (practice) return game;
+  const [position] = await rows<{ n: number; better: number }>(
+    db,
+    sql`SELECT count(*)::int AS n,count(*) FILTER(WHERE ranked_total>(SELECT ranked_total FROM ranked_games WHERE id=${g.id}))::int AS better
       FROM ranked_games WHERE day=${day}`,
-    );
-    game.rank = position.better + 1;
-    game.percentile =
-      position.n >= 10 ? Math.ceil((100 * game.rank) / position.n) : null;
-  }
+  );
+  game.rank = position.better + 1;
+  game.percentile =
+    position.n >= 10 ? Math.ceil((100 * game.rank) / position.n) : null;
   return game;
 }
 export function streak(history: Pick<RecordEntry, "day">[], day: string) {
@@ -329,8 +340,8 @@ export async function loadState(
 ): Promise<State> {
   const db = await database();
   const { game, day, clock, observed } = await db.transaction(async (tx) => {
-    await lockPlayer(tx, user);
-    const now = at ?? (await databaseTime(tx));
+    const lockedAt = await lockPlayer(tx, user);
+    const now = at ?? lockedAt;
     const observed = performance.now();
     const day = isoDay(new Date(now));
     if (options.practiceDay && options.practiceDay >= day)

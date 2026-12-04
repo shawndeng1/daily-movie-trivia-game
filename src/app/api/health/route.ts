@@ -13,7 +13,7 @@ export const GET = observe("health", async (request) => {
   const db = await database();
   const ready = await rows(
     db,
-    sql`SELECT 1 FROM schema_migrations WHERE name='008_private_beta.sql'`,
+    sql`SELECT 1 FROM schema_migrations WHERE name='009_discrete_rarity.sql'`,
   );
   if (!ready.length || !deep)
     return Response.json(
@@ -21,14 +21,14 @@ export const GET = observe("health", async (request) => {
       { status: ready.length ? 200 : 503 },
     );
   const day = isoDay();
-  const dates = await rows<{ lineup: Snapshot[] | null }>(
+  const dates = await rows<{ lineup: Snapshot[] | null; version: number }>(
     db,
-    sql`SELECT coalesce((SELECT jsonb_agg(q.snapshot ORDER BY round) FROM challenge_questions q WHERE q.day=d::date),e.scheduled) AS lineup
-    FROM generate_series(${day}::date,${day}::date+30,interval '1 day') d LEFT JOIN edition_drafts e ON e.day=d::date`,
+    sql`SELECT coalesce(p.scoring_version,e.scoring_version) AS version,coalesce((SELECT jsonb_agg(q.snapshot ORDER BY round) FROM challenge_questions q WHERE q.day=d::date),e.scheduled) AS lineup
+    FROM generate_series(${day}::date,${day}::date+30,interval '1 day') d LEFT JOIN daily_challenges p ON p.day=d::date LEFT JOIN edition_drafts e ON e.day=d::date`,
   );
   const invalid = dates.filter((d) => {
     try {
-      validateLineup(d.lineup ?? []);
+      validateLineup(d.lineup ?? [], d.version);
       return false;
     } catch {
       return true;

@@ -1,3 +1,4 @@
+import { currentVersion, discreteVersion, discreteTiers } from "../lib/scoring";
 import { createHash, randomBytes } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { database, migrate, rows, type Executor } from "./db";
@@ -123,10 +124,6 @@ export async function freezeMovie(
     sql`SELECT m.id,coalesce(e.title,m.title) AS title,m.release_year AS year,m.genres,m.poster FROM movies m LEFT JOIN movie_edits e ON e.movie_id=m.id WHERE m.id=${movieId} AND m.eligible`,
   );
   if (!f) throw new Error("Choose an eligible movie.");
-  const [config] = await rows<{ prior_strength: number }>(
-    tx,
-    sql`SELECT prior_strength FROM scoring_configurations WHERE version=2`,
-  );
   const cast = await rows<CastMember>(
     tx,
     sql`SELECT a.id,coalesce(e.name,a.name) AS name,a.photo,a.popularity,c.billing,c.character_name AS character,
@@ -136,29 +133,63 @@ export async function freezeMovie(
   );
   if (cast.length < 4)
     throw new Error("Choose a movie with at least four credited performers.");
+  return { film: f, cast: await scoreCast(tx, f.id, cast, cutoff) };
+}
+
+async function scoreCast(
+  tx: Executor,
+  movieId: number,
+  cast: CastMember[],
+  cutoff: string,
+) {
+  const [config] = await rows<{ prior_strength: number }>(
+    tx,
+    sql`SELECT prior_strength FROM scoring_configurations WHERE version=${currentVersion}`,
+  );
   const past = await rows<{ actor_id: number; n: number }>(
     tx,
     sql`SELECT d.actor_id,sum(d.count)::int AS n FROM answer_distributions d
-        JOIN challenge_questions q USING(day,round) WHERE q.movie_id=${f.id} AND q.day<${cutoff} GROUP BY d.actor_id`,
+        JOIN challenge_questions q USING(day,round) WHERE q.movie_id=${movieId} AND q.day<${cutoff} GROUP BY d.actor_id`,
   );
-  const snap: Snapshot = {
-    film: {
-      id: f.id,
-      title: f.title,
-      year: f.year,
-      genres: f.genres,
-      poster: f.poster,
-    },
-    cast: freezeScores(
-      cast,
-      Object.fromEntries(past.map((p) => [p.actor_id, p.n])),
-      config.prior_strength,
-    ),
-  };
-  return snap;
+  return freezeScores(
+    cast,
+    Object.fromEntries(past.map((p) => [p.actor_id, p.n])),
+    config.prior_strength,
+  );
 }
 
-export function validateLineup(rounds: Snapshot[]) {
+type Draft = {
+  rounds: Snapshot[];
+  scheduled: Snapshot[];
+  revision: number;
+  scoring_version: number;
+};
+export async function readDraft(tx: Executor, day: string) {
+  const [draft] = await rows<Draft>(
+    tx,
+    sql`SELECT rounds,scheduled,revision,scoring_version FROM edition_drafts WHERE day=${day} FOR UPDATE`,
+  );
+  if (!draft || draft.scoring_version === currentVersion) return draft;
+  // Preserve each editorial cut, including unapproved changes and the scheduled fallback.
+  const cutoff = day < isoDay() ? day : isoDay();
+  const upgrade = async (lineup: Snapshot[]) => {
+    for (const round of lineup)
+      round.cast = await scoreCast(tx, round.film.id, round.cast, cutoff);
+  };
+  await upgrade(draft.rounds);
+  await upgrade(draft.scheduled);
+  draft.revision++;
+  draft.scoring_version = currentVersion;
+  await tx.execute(
+    sql`UPDATE edition_drafts SET rounds=${JSON.stringify(draft.rounds)}::jsonb,scheduled=${JSON.stringify(draft.scheduled)}::jsonb,revision=${draft.revision},scoring_version=${currentVersion} WHERE day=${day}`,
+  );
+  return draft;
+}
+
+export function validateLineup(
+  rounds: Snapshot[],
+  version: number = currentVersion,
+) {
   if (
     rounds.length !== 7 ||
     new Set(rounds.map((r) => r.film.id)).size !== 7 ||
@@ -167,9 +198,13 @@ export function validateLineup(rounds: Snapshot[]) {
         r.cast.length < 4 ||
         !r.film.title ||
         !r.film.poster ||
-        r.cast.some(
-          (a) =>
-            !Number.isInteger(a.points) || a.points < 100 || a.points > 1000,
+        r.cast.some((a) =>
+          version === discreteVersion
+            ? !discreteTiers.some((t) => t.min === a.points)
+            : ![1, 2].includes(version) ||
+              !Number.isInteger(a.points) ||
+              a.points < 100 ||
+              a.points > 1000,
         ),
     )
   )
@@ -183,7 +218,7 @@ export async function publishLineup(
 ) {
   validateLineup(rounds);
   await tx.execute(
-    sql`INSERT INTO daily_challenges(day,scoring_version) VALUES (${day},2)`,
+    sql`INSERT INTO daily_challenges(day,scoring_version) VALUES (${day},${currentVersion})`,
   );
   for (const [i, round] of rounds.entries())
     await tx.execute(
@@ -220,10 +255,7 @@ export async function prepareDay(day: string) {
         .length
     )
       return;
-    const [draft] = await rows<{ scheduled: Snapshot[] }>(
-      tx,
-      sql`SELECT scheduled FROM edition_drafts WHERE day=${day}`,
-    );
+    const draft = await readDraft(tx, day);
     await publishLineup(
       tx,
       day,

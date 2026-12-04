@@ -1,3 +1,4 @@
+import { Input } from "@/components/ui/input";
 import { useRef, useEffect, useState } from "react";
 import {
   ArrowRight,
@@ -5,20 +6,20 @@ import {
   Clock3,
   Film,
   SkipForward,
-  Star,
   Timer,
   Trophy,
   X,
 } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
-import { rarity, rarityLevel, tierNames, type Game } from "@/lib/contracts";
+import type { Film as Movie, Game } from "@/lib/contracts";
+import { awardTier } from "@/lib/scoring";
 import { Button } from "./ui/button";
 
 export type Act = (
   action: "answer" | "skip" | "timeout" | "next",
   answer?: string,
 ) => Promise<void>;
-function Poster({ film }: { film: Game["film"] }) {
+export function Poster({ film }: { film: Movie }) {
   const [failed, setFailed] = useState(false);
   return (
     <div className="poster">
@@ -27,7 +28,7 @@ function Poster({ film }: { film: Game["film"] }) {
         <img
           src={film.poster}
           alt={film.title + " poster"}
-          fetchPriority="high"
+          loading="lazy"
           referrerPolicy="no-referrer"
           onError={() => setFailed(true)}
         />
@@ -65,6 +66,10 @@ export function Round({
     else revealRef.current?.focus();
   }, [game.phase, game.round]);
   const reveal = game.reveal;
+  const tier =
+    reveal?.outcome === "correct"
+      ? awardTier(reveal.points, game.scoringVersion)
+      : null;
   const performer = reveal?.name ? reveal : reveal?.example;
   const badge =
     reveal?.outcome === "correct"
@@ -81,9 +86,8 @@ export function Round({
       className="game-wrap"
     >
       <div className="game-top">
-        <span className="kicker">
-          <span className="live-dot" />{" "}
-          {game.practice ? "ARCHIVE PRACTICE" : "NOW PLAYING"}
+        <span className="kicker" id="round-number">
+          Round {String(game.round).padStart(2, "0")} / 07
         </span>
         <span className="score">
           <Trophy size={18} />
@@ -95,18 +99,12 @@ export function Round({
           <i key={i} className={i + 1 <= game.round ? "lit" : ""} />
         ))}
       </div>
-      <div className="round-panel">
-        <Poster key={game.film.id} film={game.film} />
+      <div className={reveal ? "round-panel resolved" : "round-panel"}>
+        {reveal && <Poster film={reveal.film} />}
         <div className="round-info">
           <div className="film-heading">
-            <div className="kicker" id="round-number">
-              ROUND {String(game.round).padStart(2, "0")} / 07{" "}
-              <span className="divider">|</span> {tierNames[game.round - 1]}
-            </div>
             <h1 id="movie-title">{game.film.title}</h1>
-            <p className="film-meta">
-              {[game.film.year, ...game.film.genres.slice(0, 2)].join("  ·  ")}
-            </p>
+            <p className="film-meta">{game.film.year}</p>
           </div>
           {game.phase === "play" ? (
             <form
@@ -134,7 +132,7 @@ export function Round({
                 <i style={{ width: (seconds / 25) * 100 + "%" }} />
               </div>
               <label htmlFor="actor">Name a credited cast member</label>
-              <input
+              <Input
                 id="actor"
                 aria-describedby="movie-title round-number"
                 ref={ref}
@@ -204,15 +202,12 @@ export function Round({
                 {reveal.outcome === "incorrect" && (
                   <p>That name didn’t match a credited cast member.</p>
                 )}
-                <div className="points">
-                  <Star size={17} /> +{reveal.points} points{" "}
-                  {reveal.points > 0 && (
-                    <span
-                      className={"rarity-badge r" + rarityLevel(reveal.points)}
-                    >
-                      {rarity(reveal.points)}
-                    </span>
-                  )}
+                <div className="award" data-tone={tier?.tone ?? "neutral"}>
+                  <strong>
+                    +{reveal.points}
+                    <small> points</small>
+                  </strong>
+                  {tier && <span>{tier.label}</span>}
                 </div>
                 {reveal.percent !== null && (
                   <p>{reveal.percent}% of players picked this actor.</p>

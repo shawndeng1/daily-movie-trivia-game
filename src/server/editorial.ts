@@ -3,9 +3,9 @@ import { z } from "zod";
 import {
   createDraft,
   freezeMovie,
+  readDraft,
   publishLineup,
   validateLineup,
-  type Snapshot,
 } from "./challenges";
 import { rows, type Executor } from "./db";
 import { GameError } from "./game";
@@ -110,10 +110,7 @@ export async function edit(
       if (!(await createDraft(tx, c.day)))
         throw new GameError("Edition already exists.");
     } else {
-      const [d] = await rows<{ rounds: Snapshot[]; revision: number }>(
-        tx,
-        sql`SELECT rounds,revision FROM edition_drafts WHERE day=${c.day} FOR UPDATE`,
-      );
+      const d = await readDraft(tx, c.day);
       if (!d || d.revision !== c.revision)
         throw new GameError("The edition has changed. Reload its preview.");
       if (c.action === "replace") {
@@ -195,9 +192,9 @@ export async function edit(
       );
       detail = { caseId: c.caseId, from: dispute.status, to: c.status };
     } else {
-      const [game] = await rows<{ total: number }>(
+      const [game] = await rows<{ total: number; maximum: number }>(
         tx,
-        sql`SELECT total FROM game_sessions WHERE id=${target} AND mode='official' AND NOT superseded AND finished_at IS NOT NULL FOR UPDATE`,
+        sql`SELECT total,7*round_max AS maximum FROM game_sessions g JOIN edition_scales USING(day) WHERE id=${target} AND mode='official' AND NOT superseded AND finished_at IS NOT NULL FOR UPDATE OF g`,
       );
       if (!game || (dispute.status !== "upheld" && c.delta !== 0))
         throw new GameError("An upheld case and eligible finish are required.");
@@ -208,7 +205,7 @@ export async function edit(
       if (
         c.previous !== (current?.delta ?? 0) ||
         game.total + c.delta < 0 ||
-        game.total + c.delta > 7000
+        game.total + c.delta > game.maximum
       )
         throw new GameError(
           "Check the previous adjustment and resulting total.",
@@ -236,13 +233,15 @@ export async function dashboard(
   const today = isoDay();
   const calendar = await rows(
     tx,
-    sql`SELECT d::date::text AS day,CASE WHEN p.day IS NOT NULL THEN 'published' WHEN e.edited THEN 'awaiting approval' WHEN e.day IS NOT NULL THEN 'scheduled' ELSE 'missing' END AS state
+    sql`SELECT d::date::text AS day,coalesce(p.scoring_version,e.scoring_version) AS scoring_version,CASE WHEN p.day IS NOT NULL THEN 'published' WHEN e.edited THEN 'awaiting approval' WHEN e.day IS NOT NULL THEN 'scheduled' ELSE 'missing' END AS state
     FROM generate_series(${today}::date,${today}::date+30,interval '1 day') d LEFT JOIN daily_challenges p ON p.day=d::date LEFT JOIN edition_drafts e ON e.day=d::date ORDER BY d`,
   );
-  const [preview] = await rows<{ revision: number; rounds: Snapshot[] }>(
-    tx,
-    sql`SELECT revision,rounds FROM edition_drafts WHERE day=${date}`,
-  );
+  const draft = await readDraft(tx, date);
+  const preview = draft && {
+    rounds: draft.rounds,
+    revision: draft.revision,
+    scoringVersion: draft.scoring_version,
+  };
   const movies = await rows(
     tx,
     sql`SELECT m.id,coalesce(e.title,m.title) AS title,coalesce(e.tier,m.tier) AS tier FROM movies m LEFT JOIN movie_edits e ON e.movie_id=m.id WHERE m.eligible AND (coalesce(e.title,m.title) ILIKE ${"%" + search + "%"} OR m.id::text=${search}) ORDER BY title LIMIT 30`,
@@ -253,8 +252,8 @@ export async function dashboard(
   );
   const cases = await rows(
     tx,
-    sql`SELECT c.id,c.game_id,c.status,c.note,c.appeal_note,c.resolution,c.round,g.day::text,g.total AS awarded,g.superseded,coalesce(a.delta,0) AS adjustment,
-    s.points,s.outcome,(SELECT actor->>'name' FROM jsonb_array_elements(q.snapshot->'cast') actor WHERE (actor->>'id')::int=s.actor_id) AS matched_performer,q.snapshot->'film'->>'title' AS film FROM review_cases c JOIN game_sessions g ON g.id=c.game_id JOIN player_submissions s ON s.game_id=g.id AND s.round=c.round JOIN challenge_questions q ON q.day=g.day AND q.round=c.round LEFT JOIN ranking_adjustments a ON a.game_id=g.id ORDER BY (c.id::text=${search} OR g.id::text=${search}) DESC,(c.status IN ('open','appealed')) DESC,c.created_at ASC LIMIT 100`,
+    sql`SELECT c.id,c.game_id,c.status,c.note,c.appeal_note,c.resolution,c.round,g.day::text,g.total AS awarded,sc.round_max*7 AS maximum,sc.scoring_version,g.superseded,coalesce(a.delta,0) AS adjustment,
+    s.points,s.outcome,(SELECT actor->>'name' FROM jsonb_array_elements(q.snapshot->'cast') actor WHERE (actor->>'id')::int=s.actor_id) AS matched_performer,q.snapshot->'film'->>'title' AS film FROM review_cases c JOIN game_sessions g ON g.id=c.game_id JOIN edition_scales sc ON sc.day=g.day JOIN player_submissions s ON s.game_id=g.id AND s.round=c.round JOIN challenge_questions q ON q.day=g.day AND q.round=c.round LEFT JOIN ranking_adjustments a ON a.game_id=g.id ORDER BY (c.id::text=${search} OR g.id::text=${search}) DESC,(c.status IN ('open','appealed')) DESC,c.created_at ASC LIMIT 100`,
   );
   const participation = await rows(
     tx,
@@ -266,7 +265,7 @@ export async function dashboard(
   );
   const scores = await rows(
     tx,
-    sql`SELECT least(total/1000,6) AS band,count(*)::int AS players FROM ranked_games WHERE day=${date} GROUP BY 1 ORDER BY 1`,
+    sql`SELECT least(total/round_max,6)*round_max AS band_start,7*round_max AS maximum,count(*)::int AS players FROM ranked_games JOIN edition_scales USING(day) WHERE day=${date} GROUP BY 1,2 ORDER BY 1`,
   );
   const catalog = await rows(
     tx,
@@ -287,7 +286,7 @@ export async function dashboard(
   if (role !== "administrator") return base;
   const flags = await rows(
     tx,
-    sql`SELECT id AS game,day::text,total,extract(epoch FROM finished_at-started_at)::int AS seconds FROM ranked_games
+    sql`SELECT id AS game,day::text,total,round_max*7 AS maximum,extract(epoch FROM finished_at-started_at)::int AS seconds FROM ranked_games JOIN edition_scales USING(day)
     WHERE day>=${dayOffset(today, -7)} AND finished_at-started_at<interval '8 seconds' ORDER BY day DESC LIMIT 40`,
   );
   const jobs = await rows(

@@ -1,13 +1,20 @@
 "use client";
+import { Table as DataTable } from "@/components/ui/table";
+import { Input } from "@/components/ui/input";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { awardTier } from "@/lib/scoring";
 import type { Snapshot } from "@/server/challenges";
 
 type Row = Record<string, unknown>;
 type Report = {
   role: string;
   calendar: Row[];
-  preview: { revision: number; rounds: Snapshot[] } | null;
+  preview: {
+    scoringVersion: number;
+    revision: number;
+    rounds: Snapshot[];
+  } | null;
   movies: Row[];
   actors: Row[];
   cases: Row[];
@@ -27,30 +34,28 @@ function Table({ name, rows }: { name: string; rows: Row[] }) {
         {name} ({rows.length})
       </summary>
       {rows.length ? (
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                {Object.keys(rows[0]).map((k) => (
-                  <th key={k}>{k.replaceAll("_", " ")}</th>
+        <DataTable>
+          <thead>
+            <tr>
+              {Object.keys(rows[0]).map((k) => (
+                <th key={k}>{k.replaceAll("_", " ")}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i}>
+                {Object.entries(r).map(([k, v]) => (
+                  <td key={k}>
+                    {typeof v === "object" && v !== null
+                      ? JSON.stringify(v)
+                      : String(v ?? "—")}
+                  </td>
                 ))}
               </tr>
-            </thead>
-            <tbody>
-              {rows.map((r, i) => (
-                <tr key={i}>
-                  {Object.entries(r).map(([k, v]) => (
-                    <td key={k}>
-                      {typeof v === "object" && v !== null
-                        ? JSON.stringify(v)
-                        : String(v ?? "—")}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            ))}
+          </tbody>
+        </DataTable>
       ) : (
         <p>No entries.</p>
       )}
@@ -113,7 +118,7 @@ export default function Administration() {
   ) => (
     <label>
       {title}
-      <input
+      <Input
         key={action + name}
         name={name}
         type={type}
@@ -140,7 +145,7 @@ export default function Administration() {
           >
             <label>
               Edition date
-              <input
+              <Input
                 type="date"
                 required
                 value={date}
@@ -149,7 +154,7 @@ export default function Administration() {
             </label>
             <label>
               Movie, performer, case or game ID
-              <input
+              <Input
                 value={search}
                 maxLength={120}
                 onChange={(e) => setSearch(e.target.value)}
@@ -160,7 +165,10 @@ export default function Administration() {
           <h2>{filters.date} preview</h2>
           {report.preview ? (
             <>
-              <p>Revision {report.preview.revision} · Scoring version 2</p>
+              <p>
+                Revision {report.preview.revision} · Scoring version{" "}
+                {report.preview.scoringVersion}
+              </p>
               <ol>
                 {report.preview.rounds.map((r) => (
                   <li key={r.film.id}>
@@ -171,7 +179,14 @@ export default function Administration() {
                       <ul>
                         {r.cast.map((a) => (
                           <li key={a.id}>
-                            {a.name} · {a.character} · {a.points} points
+                            {a.name} · {a.character} ·{" "}
+                            {
+                              awardTier(
+                                a.points,
+                                report.preview!.scoringVersion,
+                              ).label
+                            }{" "}
+                            · {a.points} points
                           </li>
                         ))}
                       </ul>
@@ -288,7 +303,7 @@ export default function Administration() {
             {action === "credit" && (
               <label>
                 Credited role (leave empty to remove this credit)
-                <input name="character" maxLength={120} />
+                <Input name="character" maxLength={120} />
               </label>
             )}
             {["resolve", "adjust"].includes(action) &&

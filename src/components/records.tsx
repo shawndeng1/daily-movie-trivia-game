@@ -1,7 +1,12 @@
 import { Archive, BarChart3, CalendarDays, Trophy } from "lucide-react";
-import { tierNames, type State } from "@/lib/contracts";
+import { Table } from "./ui/table";
+import dynamic from "next/dynamic";
+import { awardTier, dailyMaximum } from "@/lib/scoring";
+import type { State } from "@/lib/contracts";
 import { formatDay } from "./home";
 import { Button } from "./ui/button";
+
+const RoundChart = dynamic(() => import("./round-chart"), { ssr: false });
 
 export type PageView =
   "Daily challenge" | "Statistics" | "Leaderboard" | "Archive" | "Account";
@@ -57,9 +62,7 @@ export function Records({
   if (view === "Leaderboard")
     return (
       <section className="content-page">
-        <span className="kicker">
-          <Trophy size={17} /> THE STANDINGS
-        </span>
+        <span className="kicker">Official standings</span>
         <h1>Leaderboard</h1>
         <div className="tabs">
           {["daily", "weekly", "monthly", "all"].map((p) => (
@@ -73,8 +76,11 @@ export function Records({
           ))}
         </div>
         <p className="subtitle">
-          Completed official games earn points. Weekly totals start Monday at
-          00:00 UTC. Equal totals share a rank.
+          {period === "daily"
+            ? "Today’s official scores"
+            : "Each edition contributes up to 700 adjusted points"}{" "}
+          · Ties share a rank.
+          {period === "weekly" && " Weeks begin Monday at 00:00 UTC."}
         </p>
         {state.personalRank && (
           <p className="personal-rank">
@@ -83,23 +89,27 @@ export function Records({
           </p>
         )}
         {state.leaders.length ? (
-          <div className="table-list">
-            <div className="table-head">
-              <span>Rank</span>
-              <span>Player</span>
-              <span>Points</span>
-            </div>
-            {state.leaders.map((l, i) => (
-              <div className="table-row" key={i}>
-                <span>#{l.rank}</span>
-                <strong>
-                  {l.name}
-                  {l.mine ? " (you)" : ""}
-                </strong>
-                <b>{l.total.toLocaleString()}</b>
-              </div>
-            ))}
-          </div>
+          <Table className="standings">
+            <thead>
+              <tr>
+                <th>Rank</th>
+                <th>Player</th>
+                <th>Points</th>
+              </tr>
+            </thead>
+            <tbody>
+              {state.leaders.map((entry, index) => (
+                <tr key={index}>
+                  <td>#{entry.rank}</td>
+                  <th scope="row">
+                    {entry.name}
+                    {entry.mine && " (you)"}
+                  </th>
+                  <td>{entry.total.toLocaleString()}</td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
         ) : (
           empty(
             Trophy,
@@ -113,9 +123,7 @@ export function Records({
   if (view === "Archive")
     return (
       <section className="content-page">
-        <span className="kicker">
-          <Archive size={17} /> PAST SCREENINGS
-        </span>
+        <span className="kicker">Past editions</span>
         <h1>Challenge archive</h1>
         {state.archive.length ? (
           <div className="table-list">
@@ -128,12 +136,18 @@ export function Records({
                 </div>
                 <div className="archive-link">
                   {a.officialTotal !== null && (
-                    <small>Official · {a.officialTotal} pts</small>
+                    <small>
+                      Official · {a.officialTotal}/
+                      {dailyMaximum(a.scoringVersion).toLocaleString()}
+                    </small>
                   )}
                   <a href={"/?practice=" + a.day}>
                     {a.practiceTotal === null
                       ? "Play practice"
-                      : "Practice · " + a.practiceTotal + " pts"}
+                      : "Practice · " +
+                        a.practiceTotal +
+                        "/" +
+                        dailyMaximum(a.scoringVersion).toLocaleString()}
                   </a>
                 </div>
               </div>
@@ -151,11 +165,11 @@ export function Records({
     );
   return (
     <section className="content-page">
-      <span className="kicker">
-        <BarChart3 size={17} /> YOUR RECORD
-      </span>
+      <span className="kicker">Official record</span>
       <h1>Player statistics</h1>
-      <p className="subtitle">{state.name}</p>
+      <p className="subtitle">
+        {state.name} · Career scores use a 700-point scale.
+      </p>
       <div className="mini-stats">
         {[
           ["Games played", games],
@@ -177,37 +191,28 @@ export function Records({
       {state.statistics && (
         <>
           {state.statistics.rarest && (
-            <p className="highlight">
+            <p className="best-answer">
               Rarest correct answer · <b>{state.statistics.rarest.name}</b> in{" "}
-              {state.statistics.rarest.film} · {state.statistics.rarest.points}{" "}
-              pts
+              {state.statistics.rarest.film} ·{" "}
+              {
+                awardTier(
+                  state.statistics.rarest.points,
+                  state.statistics.rarest.scoringVersion,
+                ).label
+              }{" "}
+              · {state.statistics.rarest.points} pts
             </p>
           )}
           {games > 0 && (
             <div className="chart-grid">
               <section>
                 <h2>Performance by round</h2>
-                <p>Average points and accuracy at each difficulty</p>
-                {state.statistics.rounds.map((r) => (
-                  <div className="chart-row" key={r.round}>
-                    <span>
-                      {r.round} · {tierNames[r.round - 1]}
-                    </span>
-                    <meter
-                      aria-label={"Average points in round " + r.round}
-                      min={0}
-                      max={1000}
-                      value={r.average}
-                    />
-                    <b>
-                      {r.average} pts · {r.accuracy}%
-                    </b>
-                  </div>
-                ))}
+                <p>Average award out of 100 and share of correct answers.</p>
+                <RoundChart rounds={state.statistics.rounds} />
               </section>
               <section>
                 <h2>Score distribution</h2>
-                <p>Official games by final score</p>
+                <p>Completed editions on the 700-point scale</p>
                 {Array.from({ length: 7 }, (_, i) => {
                   const count =
                     state.statistics!.distribution.find((b) => b.band === i)
@@ -215,8 +220,7 @@ export function Records({
                   return (
                     <div className="chart-row" key={i}>
                       <span>
-                        {(i * 1000).toLocaleString()}–
-                        {(i === 6 ? 7000 : (i + 1) * 1000 - 1).toLocaleString()}
+                        {i * 100}–{i === 6 ? "700" : "<" + (i + 1) * 100}
                       </span>
                       <meter
                         aria-label={"Games in score band " + (i + 1)}
@@ -236,7 +240,7 @@ export function Records({
             {state.statistics.practice.games > 0 &&
               " · Best " +
                 state.statistics.practice.best.toLocaleString() +
-                " pts"}
+                " / 700"}
           </p>
         </>
       )}
@@ -255,7 +259,10 @@ export function Records({
                   {h.correct} / 7 correct · Daily rank #{h.rank}
                 </p>
               </div>
-              <b>{h.total.toLocaleString()} pts</b>
+              <b>
+                {h.total.toLocaleString()} /{" "}
+                {dailyMaximum(h.scoringVersion).toLocaleString()}
+              </b>
             </div>
           ))}
         </div>

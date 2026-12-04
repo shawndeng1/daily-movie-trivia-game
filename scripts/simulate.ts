@@ -1,7 +1,12 @@
+import { discreteTiers } from "../src/lib/scoring";
 import { fixtures } from "../src/server/catalog";
 import { selectFilms } from "../src/server/challenges";
 import { estimatedSuccess } from "../src/server/difficulty";
-import { freezeScores, dayOffset } from "../src/server/rules";
+import {
+  freezeScores,
+  estimatedPickShares,
+  dayOffset,
+} from "../src/server/rules";
 
 if (process.env.NODE_ENV === "production" || process.env.VERCEL)
   throw new Error("Gameplay simulations are development-only.");
@@ -60,6 +65,62 @@ console.log(
   (100 * minDrop).toFixed(2),
 );
 
+// Compare candidate Deep Cut gates using the same absolute cutoff and posterior.
+for (const fraction of [0, 0.85, 0.9, 0.95]) {
+  let credits = 0,
+    qualifying = 0,
+    pickMass = 0;
+  for (const film of films) {
+    const shares = estimatedPickShares(film.cast, {});
+    const required = Math.min(
+      shares.length - 1,
+      Math.ceil(shares.length * fraction),
+    );
+    for (const p of shares) {
+      credits++;
+      if (p < 0.008 && shares.filter((other) => other > p).length >= required) {
+        qualifying++;
+        pickMass += p;
+      }
+    }
+  }
+  console.log(
+    "Deep Cut gate",
+    fraction,
+    "eligible credits %",
+    ((100 * qualifying) / credits).toFixed(1),
+    "expected correct picks %",
+    ((100 * pickMass) / films.length).toFixed(2),
+  );
+}
+// Sensitivity of the whole ladder to looser or stricter absolute cutoffs.
+// Equal film weights prevent a large ensemble from dominating modeled player picks.
+for (const multiplier of [0.65, 1, 1.5]) {
+  const mass = discreteTiers.map(() => 0),
+    credits = discreteTiers.map(() => 0);
+  for (const film of films) {
+    const shares = estimatedPickShares(film.cast, {});
+    for (const p of shares) {
+      const moreCommon = shares.filter((other) => other > p).length;
+      const index = discreteTiers.findLastIndex(
+        (t) =>
+          p < t.below * multiplier &&
+          moreCommon >=
+            Math.min(shares.length - 1, Math.ceil(t.fraction * shares.length)),
+      );
+      mass[index] += p;
+      credits[index]++;
+    }
+  }
+  console.log(
+    "Cutoff multiplier",
+    multiplier,
+    "expected % by award",
+    mass.map((n) => ((100 * n) / films.length).toFixed(2)).join("/"),
+    "credits",
+    credits.join("/"),
+  );
+}
 // Two synthetic audiences with different selection habits. Use separate draws
 // to train the score table and to measure the points actually earned from it.
 let rng = 1501;
@@ -119,6 +180,10 @@ for (const population of ["casual", "enthusiast"]) {
       sample,
       "historical correct picks per film · points p10/50/90",
       quantiles(earned).join("/"),
+      "· Deep Cut picks %",
+      ((100 * earned.filter((p) => p === 100).length) / earned.length).toFixed(
+        2,
+      ),
       "· median lead / billing 10+",
       quantiles(leads)[1],
       "/",

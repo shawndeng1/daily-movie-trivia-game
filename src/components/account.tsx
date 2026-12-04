@@ -1,3 +1,4 @@
+import { Input } from "@/components/ui/input";
 import { useState } from "react";
 import type { State } from "@/lib/contracts";
 import { Button } from "./ui/button";
@@ -87,7 +88,7 @@ export function Account({
           >
             <label>
               Display name
-              <input
+              <Input
                 name="name"
                 defaultValue={state.name}
                 required
@@ -96,7 +97,7 @@ export function Account({
               />
             </label>
             <label className="check">
-              <input
+              <Input
                 type="checkbox"
                 name="publish"
                 defaultChecked={state.account.publishName}
@@ -153,7 +154,7 @@ export function Account({
               </p>
               <label>
                 Type DELETE to confirm
-                <input
+                <Input
                   name="confirmation"
                   required
                   pattern="DELETE"
@@ -203,7 +204,7 @@ export function Account({
           >
             <label>
               Email
-              <input
+              <Input
                 type="email"
                 name="email"
                 autoComplete="email"
@@ -213,7 +214,7 @@ export function Account({
             </label>
             <label>
               Password
-              <input
+              <Input
                 type="password"
                 name="password"
                 autoComplete={register ? "new-password" : "current-password"}
@@ -258,7 +259,7 @@ export function Account({
             >
               <label>
                 Account email
-                <input
+                <Input
                   type="email"
                   name="email"
                   required
